@@ -1,0 +1,57 @@
+# Local dependencies for the outbox example: the database the order row goes
+# into, and the broker the OrderPlaced event is supposed to come out of.
+#
+# The credentials below are throwaway values for a laptop. Nothing in this file
+# is meant to run anywhere but one.
+#
+#   make up     start both, wait for healthy
+#   make down   stop and delete the data volume (so the schema re-runs)
+
+name: patterns-in-practice
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: orders
+      POSTGRES_PASSWORD: orders
+      POSTGRES_DB: orders
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/schema:/docker-entrypoint-initdb.d:ro
+      # Postgres 18 images keep the cluster in a major-version subdirectory,
+      # so the volume goes one level up from the old /var/lib/postgresql/data.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders -d orders"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redpanda:
+    # Kafka API, one container, no ZooKeeper. Any Kafka-compatible broker works;
+    # this one keeps `make up` to a few seconds on a laptop.
+    image: redpandadata/redpanda:v25.3.9
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
+      - --advertise-kafka-addr=PLAINTEXT://localhost:9092
+      # The demo produces to orders.placed without creating it first. rpk
+      # wants the flag and its value as separate arguments; joining them
+      # with = forwards the flag to the redpanda binary, which rejects it.
+      - --set
+      - redpanda.auto_create_topics_enabled=true
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -q 'Healthy:.*true'"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  postgres-data:
