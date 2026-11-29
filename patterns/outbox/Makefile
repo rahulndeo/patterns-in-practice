@@ -1,4 +1,4 @@
-.PHONY: test test-integration lint build up down demo demo-real
+.PHONY: test test-integration lint build up down schema demo demo-real demo-outbox demo-outbox-real
 
 # Matches the credentials in docker-compose.yml. Local throwaway values.
 PG_DSN ?= postgres://orders:orders@localhost:5432/orders?sslmode=disable
@@ -23,6 +23,7 @@ lint:
 
 build:
 	go -C go build -o ../bin/naive-dual-write ./cmd/naive-dual-write
+	go -C go build -o ../bin/outbox-relay ./cmd/outbox-relay
 
 up:
 	docker compose up -d --wait
@@ -31,6 +32,15 @@ up:
 down:
 	docker compose down -v
 
+# Applies every db/schema file to the running Postgres. Each one is written to
+# be re-runnable, so this adds tables a volume predates (0002, on a volume from
+# increment 1) without deleting any data. Needs `make up` first.
+schema:
+	@for f in db/schema/*.sql; do \
+		echo "==> $$f"; \
+		docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U orders -d orders < $$f || exit 1; \
+	done
+
 # Runs the dual write in memory, with nothing else running.
 demo:
 	go -C go run ./cmd/naive-dual-write
@@ -38,3 +48,12 @@ demo:
 # Runs it against the compose services. Needs `make up` first.
 demo-real:
 	go -C go run ./cmd/naive-dual-write -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)'
+
+# Places orders through the outbox and drains it with the relay, in memory,
+# while a simulated broker outage refuses the first few publishes.
+demo-outbox:
+	go -C go run ./cmd/outbox-relay
+
+# The same against the compose services. Needs `make up schema` first.
+demo-outbox-real:
+	go -C go run ./cmd/outbox-relay -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)'
