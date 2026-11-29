@@ -28,6 +28,20 @@ All notable changes to this project are documented here. The format follows [Kee
     Postgres plus Redpanda for running it all for real.
   - `make up`, `make down`, `make demo`, `make demo-real`, `make test-integration`,
     run from `patterns/outbox/`.
+- Transactional outbox, increment 2: the outbox table and the relay that drains it.
+  - `db/schema/0002_outbox.sql`: the `outbox` table, with a partial index on
+    unpublished rows and `attempts`/`last_error` for a row that is stuck.
+  - `go/internal/outbox`: `Service`, which commits an order and its
+    `OrderPlaced` event in one transaction, and `Relay`, which claims pending
+    events oldest first, publishes them in order, and stops at the first refusal.
+  - `go/internal/postgres`: `InsertOrderWithEvent`, `ProcessPending` (claims with
+    `FOR UPDATE SKIP LOCKED`) and `CountPending`. Integration tests run each case
+    in a throwaway schema built from `db/schema`.
+  - `go/internal/memory`: the same outbox, in memory.
+  - `go/cmd/outbox-relay`: places orders through the outbox while a simulated
+    outage refuses the first few publishes, and shows the counts still match.
+  - `make schema`, `make demo-outbox`, `make demo-outbox-real`.
+  - `docs/adr/0002`: proposed, Decision and Consequences left to the maintainer.
 
 ### Changed
 

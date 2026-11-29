@@ -9,6 +9,7 @@ import (
 
 	"github.com/rahulndeo/patterns-in-practice/patterns/outbox/go/internal/memory"
 	"github.com/rahulndeo/patterns-in-practice/patterns/outbox/go/internal/order"
+	"github.com/rahulndeo/patterns-in-practice/patterns/outbox/go/internal/outbox"
 )
 
 func mustOrder(t *testing.T, id string, placedAt time.Time) order.Order {
@@ -143,5 +144,92 @@ func TestConcurrentWrites(t *testing.T) {
 	}
 	if got := len(p.Events()); got != writers {
 		t.Errorf("len(Events()) = %d, want %d", got, writers)
+	}
+}
+
+// The in-memory stand-in for a transaction: a rejected half must leave the
+// other half unwritten, or the outbox tests would be testing nothing.
+func TestInsertOrderWithEventIsAllOrNothing(t *testing.T) {
+	ctx := context.Background()
+	s := memory.NewStore()
+	o := mustOrder(t, "order-1", time.Now())
+	if err := s.InsertOrderWithEvent(ctx, o, order.PlacedEvent("event-1", o)); err != nil {
+		t.Fatalf("InsertOrderWithEvent() returned error: %v", err)
+	}
+
+	// Same order, new event: the order is the duplicate.
+	if err := s.InsertOrderWithEvent(ctx, o, order.PlacedEvent("event-2", o)); !errors.Is(err, memory.ErrDuplicateOrder) {
+		t.Errorf("duplicate order: error = %v, want ErrDuplicateOrder", err)
+	}
+	// New order, same event: the event is the duplicate.
+	o2 := mustOrder(t, "order-2", time.Now())
+	if err := s.InsertOrderWithEvent(ctx, o2, order.PlacedEvent("event-1", o2)); !errors.Is(err, memory.ErrDuplicateEvent) {
+		t.Errorf("duplicate event: error = %v, want ErrDuplicateEvent", err)
+	}
+
+	if n, _ := s.CountOrders(ctx); n != 1 {
+		t.Errorf("CountOrders() = %d after two rejected writes, want 1", n)
+	}
+	if n := len(s.Outbox()); n != 1 {
+		t.Errorf("outbox holds %d rows after two rejected writes, want 1", n)
+	}
+}
+
+func TestProcessPendingMarksThePublishedPrefix(t *testing.T) {
+	ctx := context.Background()
+	s := memory.NewStore()
+	for _, id := range []string{"order-1", "order-2", "order-3"} {
+		o := mustOrder(t, id, time.Now())
+		if err := s.InsertOrderWithEvent(ctx, o, order.PlacedEvent("event-"+id, o)); err != nil {
+			t.Fatalf("InsertOrderWithEvent(%q) returned error: %v", id, err)
+		}
+	}
+
+	errRefused := errors.New("refused")
+	n, err := s.ProcessPending(ctx, 10, func(_ context.Context, batch []outbox.Pending) (int, error) {
+		if len(batch) != 3 {
+			t.Errorf("batch has %d events, want 3", len(batch))
+		}
+		for i, p := range batch {
+			if p.Seq != int64(i+1) {
+				t.Errorf("batch[%d].Seq = %d, want %d", i, p.Seq, i+1)
+			}
+		}
+		return 1, errRefused
+	})
+	if n != 1 || !errors.Is(err, errRefused) {
+		t.Fatalf("ProcessPending() = %d, %v; want 1, errRefused", n, err)
+	}
+
+	rows := s.Outbox()
+	if !rows[0].Published || rows[1].Published || rows[2].Published {
+		t.Errorf("published flags = %v %v %v, want true false false", rows[0].Published, rows[1].Published, rows[2].Published)
+	}
+	if rows[1].Attempts != 1 || rows[1].LastError != "refused" {
+		t.Errorf("row 2 = attempts %d, last error %q; want 1, %q", rows[1].Attempts, rows[1].LastError, "refused")
+	}
+	if rows[2].Attempts != 0 {
+		t.Errorf("row 3 attempts = %d, want 0: it was never offered to the broker", rows[2].Attempts)
+	}
+	if p, _ := s.CountPending(ctx); p != 2 {
+		t.Errorf("CountPending() = %d, want 2", p)
+	}
+
+	// The limit is respected, and only unpublished rows are offered.
+	_, _ = s.ProcessPending(ctx, 1, func(_ context.Context, batch []outbox.Pending) (int, error) {
+		if len(batch) != 1 || batch[0].Seq != 2 {
+			t.Errorf("limited batch = %+v, want only seq 2", batch)
+		}
+		return 0, nil
+	})
+}
+
+func TestProcessPendingOnAnEmptyOutboxDoesNotCallPublish(t *testing.T) {
+	n, err := memory.NewStore().ProcessPending(context.Background(), 10, func(context.Context, []outbox.Pending) (int, error) {
+		t.Error("publish called with nothing pending")
+		return 0, nil
+	})
+	if n != 0 || err != nil {
+		t.Errorf("ProcessPending() = %d, %v; want 0, nil", n, err)
 	}
 }
