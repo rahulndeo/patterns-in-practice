@@ -1,5 +1,56 @@
 # Transactional outbox
 
+## Before you read this
+
+A few terms show up below without introduction. Short definitions, each tied
+to where it actually shows up in this repo:
+
+**Why a simple write isn't simple**
+- **Dual write problem** — two separate systems can't be updated in one
+  atomic step; there's no transaction spanning both.
+- **Atomicity** — "all or nothing" for a set of writes. Postgres gives this
+  for free *within itself* — that's what the outbox exploits.
+- **Eventual consistency** — the database and the broker agree *eventually*,
+  not instantly.
+
+**Delivery vocabulary**
+- **At-least-once delivery** — an event arrives one or more times, never
+  zero.
+- **Idempotent consumer** — the downstream reader's job: handle the same
+  `event_id` twice without double-acting on it.
+- **Idempotent producer** — the broker client's own job: it won't fail a
+  record already in flight, since it can't know if the broker got it. This is
+  why a hung broker can't be timed out of; see `broker.DefaultDeliveryTimeout`.
+- **Partition key** — decides which events must stay in order relative to
+  each other (here: the order ID).
+- **Acks / replication** — how many replicas must confirm before a write
+  counts as done. Stronger means safer and slower, and removes the option to
+  give up early.
+
+**Database mechanics**
+- **Row lock (`FOR UPDATE`)** — "mine until I commit." Stops two relays from
+  grabbing the same row.
+- **`SKIP LOCKED`** — instead of waiting on a locked row, skip it and take
+  the next. Turns locking into automatic work-splitting.
+- **Insert order ≠ commit order** — two transactions can finish in a
+  different order than they started, which is why a sequence number alone
+  isn't always a reliable ordering signal.
+- **Partial index** — an index covering only rows matching a condition (here:
+  unpublished ones), so it stays small regardless of table size.
+- **WAL (write-ahead log)** — Postgres's own change log. What change-data-
+  capture tools read instead of polling a table.
+
+**This pattern's own parts**
+- **Relay** — the background process draining the outbox table into the
+  broker.
+- **Polling vs. CDC** — asking "anything new?" on a timer, vs. reacting
+  instantly to the WAL.
+- **Backlog** — rows waiting, unpublished. The number to alert on.
+- **Lease** (not built here) — a time-based claim (`claimed_until`) instead
+  of holding a database lock.
+- **Dead-letter** (not built here) — where a row that can never succeed
+  should go, instead of blocking everything behind it.
+
 ## Section 1 — What and why
   
   ### The problem
@@ -10,20 +61,40 @@
 
   Save the message in the same place and in the same transactional steps as the order is saved. Either the order and the message will be saved or neither of them. Some other process will get the messages from this storage and send them. In case of failure this process will start from where it left off previously.
 
-  ### Trade-offs:
+  ### Trade-offs
 
-  Messages are delivered a bit later than they might be.
-  There is a chance that the message will be delivered twice. Thus it will be needed to make sure that any consumer of the message is able to safely deal with it.
-  Another process needs to be running and observed.
-  Option	What could go wrong	Should this option be used?
-  Save, then send	Lost message	No, this is the problem we try to solve
-  Send, then save	Messaged delivered for an order that didn't get saved	No
-  Transaction spanning both systems	Slow and complicated implementation	Rarely
-  Outbox, using some polling	Messages delivered later, never lost	Start with it
-  Outbox, reading changes from the database's log	Messages delivered faster, Debezium is needed	When the polling interval is too long
-  Don't deliver	a	message	at	all	Lost message	Only if losing it isn't an issue
+  - Messages are delivered a bit later than they might be.
+  - There is a chance that the message will be delivered twice. Any consumer of the message needs to be able to deal with that safely.
+  - Another process needs to be running and watched.
 
-  This solution is well known (microservices.io, Debezium).
+  | Option | What could go wrong | Should this option be used? |
+  |---|---|---|
+  | Save, then send | Lost message | No, this is the problem we're trying to solve |
+  | Send, then save | Message delivered for an order that didn't get saved | No |
+  | Transaction spanning both systems | Slow and complicated to implement | Rarely |
+  | Outbox, using polling | Messages delivered later, never lost | Start here |
+  | Outbox, reading the database's change log | Messages delivered faster; needs Debezium | When the polling interval is too long |
+  | Don't deliver the message at all | Lost message | Only if losing it isn't a problem |
+
+  ### Where this comes from
+
+  <!-- TODO (Rahul): why this pattern, not just our own argument for it —
+  the industry rationale, where it's named/catalogued, and real adoption.
+  Outline to write from:
+    1. Why this exists — tie back to naive.ErrEventLost specifically.
+    2. How the industry names/catalogs this: microservices.io's own framing
+       of the dual-write problem; Debezium's Outbox Event Router as
+       shipped, versioned tooling, not just a blog idea.
+    3. Where it's actually been used: Zapier ran an outbox in front of
+       Kafka for availability, not just correctness, then moved off it
+       later — worth saying why. Clear Street rejected two-phase commit
+       for this instead (a fintech company; your call whether to name
+       them given the repo's domain rule).
+    4. When it earns its complexity vs. when it's overkill: tie back to
+       whether naive-dual-write's own example even has a real downstream
+       consumer.
+  Only cite claims that were actually verified by opening the source, not
+  aggregated from search summaries. -->
 
   ### Use this solution when
     There is a transaction splitting into two systems (order saved in DB, message sent to a broker);
@@ -186,3 +257,23 @@ make down               # stop them and delete their data
 - **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`.
 - **Consumers ignoring duplicates.** There is no consumer in this repo yet.
 
+
+## Section 3 — What happens at scale
+
+Increment 3 will measure some of this directly. Until then, here's the trade
+this pattern makes as load grows — it doesn't remove cost, it relocates it.
+
+| Lever | Buys you | Costs you | Side |
+|---|---|---|---|
+| More relay instances | More throughput draining the backlog | Nothing — this is what `SKIP LOCKED` is for | Database |
+| Shard the outbox by aggregate ID | Scales writes too, not just reads | No single "oldest unpublished row" view anymore; aggregating across shards | Database |
+| Partition the outbox by time | Cheap pruning — drop a partition instead of deleting rows one at a time | Doesn't help throughput; still one primary | Database |
+| Bigger relay batch size | Fewer, more efficient transactions | A hung publish stalls more rows at once | Database |
+| More Kafka partitions | More downstream parallelism | Only helps if the partition key spreads load evenly | Broker |
+| Higher replication factor | Survives a broker node dying | Slower per publish; removes the "fail fast" option entirely | Broker |
+| Broker goes down | Nothing is lost | The outbox table grows for as long as it's down — no cap today | Broker |
+
+The dual write's cost was silent data loss. The outbox's cost is a second
+process to run, storage that grows when the broker can't keep up, and a
+sharding boundary that has to match the same aggregate your ordering
+guarantees already depend on.
