@@ -115,8 +115,8 @@ is:
   write and nothing else. `naive.ErrEventLost` names the failure.
 - **Increment 2 (here)** — `go/internal/outbox` adds the outbox table and the
   relay that drains it.
-- **Increment 3** — fails things on purpose against both and measures the
-  difference.
+- **Increment 3** — `go/cmd/experiment` fails things on purpose against both
+  and measures the difference. See [EXPERIMENTS.md](EXPERIMENTS.md).
 
 Decisions land in [`docs/adr/`](../../docs/adr/) at the repo root as they're
 made.
@@ -132,7 +132,7 @@ Each step is built separately, so you can see the problem before the fix.
 |---|---|---|---|
 | 1 | Save, then send | A message can be lost | Done |
 | 2 | The outbox | The message is no longer lost | Done |
-| 3 | Forced failures against both | How often each loses messages, and what the fix costs | Planned |
+| 3 | Forced failures against both | How often each loses messages, and what the fix costs | Built; not yet run ([EXPERIMENTS.md](EXPERIMENTS.md)) |
 
 Design decisions are in [docs/adr/](../../docs/adr).
 
@@ -232,6 +232,15 @@ make demo-outbox-real   # run the step 2 demo against them
 make down               # stop them and delete their data
 ```
 
+To measure step 3 (needs `make up schema`; each run appends a row to `results/results.csv`, which is tracked):
+
+```sh
+make experiment         # one run; MODE, ORDERS, FAIL_RATE, BATCH, SEED override it
+make experiment-all     # the full sweep; slow
+```
+
+[EXPERIMENTS.md](EXPERIMENTS.md) explains what each mode's injected failure is, how lost, ghost and duplicate events and the delay are measured, and the CSV columns.
+
 ### What step 1 proves
 
 - A message can be lost after the order is saved.
@@ -240,7 +249,7 @@ make down               # stop them and delete their data
 ### What step 1 doesn't prove yet
 
 - **A crash.** The tests return an error, and the service could still retry after an error. After a crash, there is nothing left running to retry. <!-- remove if the tests cover a crash -->
-- **Send first, then save.** This order isn't tested.
+- **Send first, then save.** `naive.SendThenSaveService` swaps the two writes; its tests show the failure becomes `naive.ErrGhostEvent`, an event for an order that was never saved. Step 3 measures how often.
 - **A send that may have worked.** A real broker can time out even though it received the message.
 - **How often messages are lost, and whether the fix works.** Steps 2 and 3 cover this.
 
@@ -254,7 +263,7 @@ make down               # stop them and delete their data
 
 - **A real crash.** The tests stand in for one by ending a relay pass early. Step 3 kills processes.
 - **Speed.** How much the poll interval and the open transaction cost isn't measured yet. Step 3 measures it.
-- **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`.
+- **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`. Step 3's `outbox-hang` mode measures it, and `naive-hang` measures the same slow broker against step 1, where it blocks the caller instead ([EXPERIMENTS.md](EXPERIMENTS.md)).
 - **Consumers ignoring duplicates.** There is no consumer in this repo yet.
 - **A message that can never be sent.** One bad row stops the relay at that row, and every message behind it waits. Nothing moves it aside yet.
 - **More than one relay, in order.** Two relays never send the same row, but they can send one order's messages out of order. This only becomes a problem once an order has more than one message.
