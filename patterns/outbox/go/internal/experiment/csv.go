@@ -16,7 +16,7 @@ var CSVHeader = []string{
 	"injected", "acked", "restarts", "committed", "deliveries",
 	"lost", "ghost", "duplicate", "p50_ms", "p99_ms", "consume_timed_out",
 	"relays", "hang_ms", "hangs", "max_claim_ms", "max_delay_ms",
-	"max_place_order_ms",
+	"max_place_order_ms", "place_timeout_ms",
 }
 
 // Row is one run, as written to the results file.
@@ -31,7 +31,7 @@ type Row struct {
 
 // Fields renders r in CSVHeader order. Relay settings and the claim time are
 // blank for the modes that have no relay, the hang columns are blank outside
-// the hang modes, and the delays are blank when nothing was delivered, so an empty
+// the hang modes, the place timeout is blank when no deadline was set, and the delays are blank when nothing was delivered, so an empty
 // cell never reads as a measured zero.
 func (r Row) Fields() []string {
 	batch, poll, relays, maxClaim := "", "", "", ""
@@ -45,6 +45,10 @@ func (r Row) Fields() []string {
 	if r.Config.Mode.Hangs() {
 		hang = ms(r.Config.Hang)
 		hangs = strconv.Itoa(r.Result.Hangs)
+	}
+	placeTimeout := ""
+	if r.Config.PlaceTimeout > 0 {
+		placeTimeout = ms(r.Config.PlaceTimeout)
 	}
 	maxDelay := ""
 	if d, ok := Percentile(r.Result.Delays, 100); ok {
@@ -84,6 +88,7 @@ func (r Row) Fields() []string {
 		maxClaim,
 		maxDelay,
 		ms(r.Result.LongestPlaceOrder),
+		placeTimeout,
 	}
 }
 

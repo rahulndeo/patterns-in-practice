@@ -14,6 +14,9 @@ SEED ?= 1
 # long each injected broker hang lasts.
 RELAYS ?= 1
 HANG ?= 5s
+# Deadline on each PlaceOrder call, e.g. 5s. Empty (the default) sets none, and
+# -place-timeout is then not passed at all.
+PLACE_TIMEOUT ?=
 # experiment-all repeats every configuration once per seed.
 SEEDS ?= 1 2 3
 
@@ -77,7 +80,7 @@ demo-outbox-real:
 experiment:
 	go -C go run ./cmd/experiment -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)' \
 		-mode=$(MODE) -orders=$(ORDERS) -fail-rate=$(FAIL_RATE) -batch=$(BATCH) -seed=$(SEED) \
-		-relays=$(RELAYS) -hang=$(HANG) \
+		-relays=$(RELAYS) -hang=$(HANG) $(if $(PLACE_TIMEOUT),-place-timeout=$(PLACE_TIMEOUT)) \
 		-results='$(CURDIR)/results/results.csv' -schema-dir='$(CURDIR)/db/schema'
 
 # Every configuration once per seed in SEEDS:
@@ -86,7 +89,8 @@ experiment:
 #   - outbox at three batch sizes, at the default FAIL_RATE;
 #   - the broker hang on 1000 orders at fail rate 0.01: naive-hang and
 #     outbox-hang (batch 100, one relay) at 1s and 10s, and outbox-hang at 10s
-#     with two relays.
+#     with two relays; and naive-hang and outbox-hang at 10s with a 5s
+#     PLACE_TIMEOUT, a caller with a request deadline.
 # Slow: see EXPERIMENTS.md before running it.
 experiment-all:
 	@for seed in $(SEEDS); do \
@@ -103,4 +107,6 @@ experiment-all:
 			$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=$$hang RELAYS=1 SEED=$$seed || exit 1; \
 		done; \
 		$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s RELAYS=2 SEED=$$seed || exit 1; \
+		$(MAKE) --no-print-directory experiment MODE=naive-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s PLACE_TIMEOUT=5s SEED=$$seed || exit 1; \
+		$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s PLACE_TIMEOUT=5s SEED=$$seed || exit 1; \
 	done

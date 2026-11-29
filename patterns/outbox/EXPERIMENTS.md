@@ -255,9 +255,11 @@ For each seed, `make experiment-all` runs:
 - `outbox` at BATCH 10, 100 and 500, at FAIL_RATE=0.01;
 - on 1000 orders at FAIL_RATE=0.01: `naive-hang` at HANG 1s and 10s;
   `outbox-hang` (BATCH=100, RELAYS=1) at HANG 1s and 10s; and `outbox-hang` at
-  HANG=10s with RELAYS=2.
+  HANG=10s with RELAYS=2;
+- on the same settings, `naive-hang` and `outbox-hang` at HANG=10s with
+  PLACE_TIMEOUT=5s. These runs model a caller with a 5s request deadline.
 
-That is 17 runs per seed, 51 in all. `make experiment-all SEEDS=1` does a
+That is 19 runs per seed, 57 in all. `make experiment-all SEEDS=1` does a
 single pass.
 
 **How long it takes** (an estimate from the parameters, not a measurement):
@@ -266,8 +268,11 @@ single pass.
   orders, about ten hangs are expected per run. A one-writer `naive-hang` run, or
   a one-relay `outbox-hang` run, therefore waits roughly ten times HANG.
 - Two relays wait somewhat less.
-- That puts the five hang runs for one seed at about five minutes, and about a
-  quarter of an hour across three seeds.
+- With PLACE_TIMEOUT=5s, a `naive-hang` call waits at most 5s, so that run
+  waits roughly ten times 5s. The outbox's `PlaceOrder` never waits on the
+  broker, so its deadline run takes as long as the other 10s run.
+- That puts the seven hang runs for one seed at about eight minutes, and
+  about twenty-five minutes across three seeds.
 - The other runs repeat three times as well. Of those, `outbox` at BATCH=500 is
   likely to take longest, for the reason given under the limits above.
 
@@ -277,8 +282,10 @@ in git, so the rows behind the tables below can be reviewed and committed.
 Anything else written to `results/` is ignored.
 
 The Makefile passes `RELAYS` (default 1) and `HANG` (default 5s) to every run;
-the modes that do not use them ignore them. The binary takes a few flags the
-Makefile does not set: `-poll-interval`, `-place-timeout`, `-consume-timeout`,
+the modes that do not use them ignore them. It passes `-place-timeout` only
+when `PLACE_TIMEOUT` is set (for example `PLACE_TIMEOUT=5s`); it is empty by
+default, which sets no deadline. The binary takes a few flags the
+Makefile does not set: `-poll-interval`, `-consume-timeout`,
 `-timeout` and `-keep`. Run `go -C go run ./cmd/experiment -h` for the full
 list.
 
@@ -310,6 +317,7 @@ list.
 | `max_claim_ms` | Longest a relay pass held its claim transaction, claim to commit or rollback; blank for the naive modes |
 | `max_delay_ms` | Largest commit-to-first-delivery delay; blank if nothing was delivered |
 | `max_place_order_ms` | Longest single `PlaceOrder` call, all modes |
+| `place_timeout_ms` | The `-place-timeout` deadline on each `PlaceOrder` call; blank when none was set |
 
 The columns from `relays` onwards were added after the first version of the
 file. New columns only ever go on the end, so an older results file still
@@ -358,30 +366,37 @@ Not yet run. Rows are filled in from `results/results.csv`, one row per seed.
 The batch-100, fail-rate-0.01 outbox configuration runs twice per seed (once in
 each sweep). The table keeps one row per seed for it.
 
-Slow broker, dual write (`naive-hang`, 1000 orders, fail_rate 0.01):
+Slow broker, dual write (`naive-hang`, 1000 orders, fail_rate 0.01). The rows
+with a 5000 ms place timeout model a caller with a 5s request deadline:
 
-| hang_ms | seed | hangs | max_place_order_ms | lost | p50_ms | p99_ms | max_delay_ms |
-|---|---|---|---|---|---|---|---|
-| 1000 | 1 | | | | | | |
-| 1000 | 2 | | | | | | |
-| 1000 | 3 | | | | | | |
-| 10000 | 1 | | | | | | |
-| 10000 | 2 | | | | | | |
-| 10000 | 3 | | | | | | |
+| hang_ms | place_timeout_ms | seed | hangs | max_place_order_ms | lost | p50_ms | p99_ms | max_delay_ms |
+|---|---|---|---|---|---|---|---|---|
+| 1000 | none | 1 | | | | | | |
+| 1000 | none | 2 | | | | | | |
+| 1000 | none | 3 | | | | | | |
+| 10000 | none | 1 | | | | | | |
+| 10000 | none | 2 | | | | | | |
+| 10000 | none | 3 | | | | | | |
+| 10000 | 5000 | 1 | | | | | | |
+| 10000 | 5000 | 2 | | | | | | |
+| 10000 | 5000 | 3 | | | | | | |
 
 Slow broker, outbox relay (`outbox-hang`, 1000 orders, fail_rate 0.01, batch 100):
 
-| hang_ms | relays | seed | hangs | max_claim_ms | max_place_order_ms | p50_ms | p99_ms | max_delay_ms | lost | duplicate |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 1 | 1 | | | | | | | | |
-| 1000 | 1 | 2 | | | | | | | | |
-| 1000 | 1 | 3 | | | | | | | | |
-| 10000 | 1 | 1 | | | | | | | | |
-| 10000 | 1 | 2 | | | | | | | | |
-| 10000 | 1 | 3 | | | | | | | | |
-| 10000 | 2 | 1 | | | | | | | | |
-| 10000 | 2 | 2 | | | | | | | | |
-| 10000 | 2 | 3 | | | | | | | | |
+| hang_ms | relays | place_timeout_ms | seed | hangs | max_claim_ms | max_place_order_ms | p50_ms | p99_ms | max_delay_ms | lost | duplicate |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1000 | 1 | none | 1 | | | | | | | | |
+| 1000 | 1 | none | 2 | | | | | | | | |
+| 1000 | 1 | none | 3 | | | | | | | | |
+| 10000 | 1 | none | 1 | | | | | | | | |
+| 10000 | 1 | none | 2 | | | | | | | | |
+| 10000 | 1 | none | 3 | | | | | | | | |
+| 10000 | 2 | none | 1 | | | | | | | | |
+| 10000 | 2 | none | 2 | | | | | | | | |
+| 10000 | 2 | none | 3 | | | | | | | | |
+| 10000 | 1 | 5000 | 1 | | | | | | | | |
+| 10000 | 1 | 5000 | 2 | | | | | | | | |
+| 10000 | 1 | 5000 | 3 | | | | | | | | |
 
 ### What the results show
 

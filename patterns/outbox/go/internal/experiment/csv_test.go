@@ -54,7 +54,7 @@ func TestAppendCSVWritesTheHeaderOnce(t *testing.T) {
 		"2026-11-29T12:00:00Z", "run-1", "outbox", "10", "0.01", "100", "500.000", "3",
 		"1", "12", "1", "10", "12", "0", "0", "2", "2.000", "3.000", "false",
 		"1", "", "", "40.000", "3.000",
-		"0.500",
+		"0.500", "",
 	}
 	if !slices.Equal(rows[1], want) {
 		t.Errorf("row = %q\nwant  %q", rows[1], want)
@@ -121,6 +121,21 @@ func TestRowFillsTheHangColumnsOnlyForOutboxHang(t *testing.T) {
 	}
 	if got["hang_ms"] != "" || got["hangs"] != "" {
 		t.Errorf("outbox row has hang_ms=%q hangs=%q, want both blank", got["hang_ms"], got["hangs"])
+	}
+}
+
+func TestRowRecordsThePlaceTimeoutOnlyWhenSet(t *testing.T) {
+	col := slices.Index(CSVHeader, "place_timeout_ms")
+	if col < 0 {
+		t.Fatal("CSVHeader has no place_timeout_ms column")
+	}
+	r := Row{Config: Config{Mode: NaiveHang, Orders: 1, Hang: 10 * time.Second}}
+	if got := r.Fields()[col]; got != "" {
+		t.Errorf("place_timeout_ms with no deadline = %q, want blank", got)
+	}
+	r.Config.PlaceTimeout = 5 * time.Second
+	if got := r.Fields()[col]; got != "5000.000" {
+		t.Errorf("place_timeout_ms = %q, want %q", got, "5000.000")
 	}
 }
 
