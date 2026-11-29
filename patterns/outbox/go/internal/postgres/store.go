@@ -97,6 +97,11 @@ func (s *Store) InsertOrderWithEvent(ctx context.Context, o order.Order, e order
 		return fmt.Errorf("marshal event %s: %w", e.EventID, err)
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// The order row goes first. outbox.seq is assigned when the outbox
+		// insert runs, so taking the lock on the order's row before it means a
+		// second transaction for the same order waits, then gets a later seq.
+		// Reversing these two would let one order's events commit out of seq
+		// order, once an order has more than one event.
 		if err := insertOrder(ctx, tx, o); err != nil {
 			return err
 		}

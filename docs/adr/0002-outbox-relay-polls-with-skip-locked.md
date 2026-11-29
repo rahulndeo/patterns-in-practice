@@ -29,6 +29,30 @@ The forces:
 - `broker.DefaultDeliveryTimeout` documents that a correctly configured franz-go producer can block indefinitely on an in-flight record, and nothing short of the broker coming back unblocks it. The relay inherits that.
 - `seq` is an identity column, assigned at insert, not at commit. Two transactions can commit out of `seq` order, and a relay can read the later one first. Each `OrderPlaced` is about a different order, so nothing depends on their relative order today.
 
+### What the code does today, beyond the choices above
+
+- **Throughput.** The relay publishes one record at a time (`Relay.publishInOrder` calls `ProduceSync` once per event). A batch of 100 means 100 broker round trips in a row, inside one open transaction. That limits throughput more than the poll interval does.
+- **The open claim transaction.** It holds row locks on the batch and one pool connection. Because the transaction has a transaction ID, it also holds back vacuum's cleanup of dead rows for as long as it stays open.
+- **Hang bounds.** The relay sets no per-publish timeout. Postgres also sets no transaction limit (`idle_in_transaction_session_timeout`, or `transaction_timeout` on 17+; the compose file runs 18). A hung broker therefore keeps the claim transaction open indefinitely.
+- **Pruning.** Nothing deletes published rows. The partial index keeps the relay's query proportional to the backlog, but the table grows without bound.
+- **Poison rows.** A row whose payload does not decode fails every claim, and blocks every row behind it, permanently. `attempts` and `last_error` are recorded, but nothing reads them.
+- **Late commits.** The relay selects by `published_at IS NULL`, not by "seq above the last one sent". When seq order and commit order differ, the earlier row is published later; it is never skipped. A stored high-water mark would skip it.
+- **Ordering for a single order with several events.** Seq order matches commit order for one order only if every transaction that writes an event for it takes a lock on that order's row *before* its outbox insert. The identity value is assigned when the insert runs. `InsertOrderWithEvent` writes the order row first, which is that safe order, but nothing enforces it.
+- **More than one relay.** With two or more relays, `SKIP LOCKED` breaks ordering for a single order regardless of seq. Relay A can hold an order's first event while relay B publishes its second. Stopping at the first refusal keeps order only within one relay. So strict per-order ordering needs one relay, relays partitioned by key, or change data capture.
+
+### How much of this is tested
+
+| Claim | Evidence |
+|---|---|
+| Order and event commit together or not at all | Tested against Postgres: a duplicate order, a duplicate event and a failed CHECK each leave both tables unchanged |
+| Two relays claim disjoint rows | Tested against Postgres, with the two claims forced to overlap |
+| A cancelled relay still records what the broker acknowledged | Tested against Postgres |
+| A broker outage delays events and loses none; order holds after a refusal | Tested in memory with one relay; simulated refusals against Redpanda in the demo |
+| A relay that dies after the ack duplicates rather than loses | Tested in memory, with the crash simulated by skipping the bookkeeping; no process is killed |
+| A hung broker holds the claim transaction open | Not tested. Inferred from `broker.DefaultDeliveryTimeout`, measured in increment 1 |
+| Delivery delay and throughput | Not measured; increment 3 |
+| Seq/commit-order divergence is harmless today | Reasoned, not tested |
+
 ## Decision
 
 <!-- Written by the maintainer. Prompts:

@@ -256,6 +256,10 @@ make down               # stop them and delete their data
 - **Speed.** How much the poll interval and the open transaction cost isn't measured yet. Step 3 measures it.
 - **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`.
 - **Consumers ignoring duplicates.** There is no consumer in this repo yet.
+- **A message that can never be sent.** One bad row stops the relay at that row, and every message behind it waits. Nothing moves it aside yet.
+- **More than one relay, in order.** Two relays never send the same row, but they can send one order's messages out of order. This only becomes a problem once an order has more than one message.
+- **Cleaning up.** Sent rows stay in the outbox table, and nothing deletes them.
+- **Sending faster.** The relay sends one message at a time and waits for each one. Batching the sends isn't tried yet.
 
 
 ## Section 3 — What happens at scale

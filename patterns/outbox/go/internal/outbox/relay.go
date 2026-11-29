@@ -113,6 +113,13 @@ func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 	return r.store.ProcessPending(ctx, r.batchSize, r.publishInOrder)
 }
 
+// publishInOrder sends one event at a time and waits for each ack, which is
+// simple to reason about and is the relay's throughput limit: a batch costs one
+// broker round trip per event, all inside the store's open transaction.
+//
+// An event the broker refuses every time (too large, say) is retried on every
+// pass and holds up everything behind it. Nothing moves it aside yet; its
+// outbox row's attempts and last_error are the signal.
 func (r *Relay) publishInOrder(ctx context.Context, batch []Pending) (int, error) {
 	for i, p := range batch {
 		if err := r.pub.Publish(ctx, p.Event); err != nil {

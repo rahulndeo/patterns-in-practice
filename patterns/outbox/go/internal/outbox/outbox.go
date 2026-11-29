@@ -40,8 +40,9 @@ type Request struct {
 }
 
 // Service places orders by writing the order and its event together. It has no
-// broker dependency at all: the request path never waits on the broker, which
-// also removes the hang described in broker.DefaultDeliveryTimeout.
+// broker dependency at all, so the request path never waits on the broker and
+// the hang described in broker.DefaultDeliveryTimeout cannot reach a caller.
+// The relay still waits on the broker, and can still hang: see Relay.
 type Service struct {
 	store Store
 	now   func() time.Time
