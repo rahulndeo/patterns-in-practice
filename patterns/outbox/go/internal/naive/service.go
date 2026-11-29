@@ -2,7 +2,8 @@
 // the event. Two systems, two writes, no atomicity between them.
 //
 // This is the baseline the transactional outbox is measured against, and it is
-// wrong on purpose. The defect has a name — ErrEventLost — so the tests and the
+// wrong on purpose. SendThenSaveService is the same mistake in the other order,
+// with its own named defect, ErrGhostEvent. The defect has a name — ErrEventLost — so the tests and the
 // failure-injection experiment in increment 3 can count it.
 package naive
 

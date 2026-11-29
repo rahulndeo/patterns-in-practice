@@ -1,8 +1,21 @@
-.PHONY: test test-integration lint build up down schema demo demo-real demo-outbox demo-outbox-real
+.PHONY: test test-integration lint build up down schema demo demo-real demo-outbox demo-outbox-real experiment experiment-all
 
 # Matches the credentials in docker-compose.yml. Local throwaway values.
 PG_DSN ?= postgres://orders:orders@localhost:5432/orders?sslmode=disable
 KAFKA_BROKERS ?= localhost:9092
+
+# One experiment run. Override any of them: make experiment MODE=send-then-save
+MODE ?= outbox
+ORDERS ?= 10000
+FAIL_RATE ?= 0.01
+BATCH ?= 100
+SEED ?= 1
+# Only the outbox modes use these: relays side by side, and (outbox-hang) how
+# long each injected broker hang lasts.
+RELAYS ?= 1
+HANG ?= 5s
+# experiment-all repeats every configuration once per seed.
+SEEDS ?= 1 2 3
 
 # `go -C go ...` runs as if cd'd into go/, where this pattern's module lives,
 # without disturbing the working directory docker compose and db/ expect.
@@ -24,6 +37,7 @@ lint:
 build:
 	go -C go build -o ../bin/naive-dual-write ./cmd/naive-dual-write
 	go -C go build -o ../bin/outbox-relay ./cmd/outbox-relay
+	go -C go build -o ../bin/experiment ./cmd/experiment
 
 up:
 	docker compose up -d --wait
@@ -57,3 +71,36 @@ demo-outbox:
 # The same against the compose services. Needs `make up schema` first.
 demo-outbox-real:
 	go -C go run ./cmd/outbox-relay -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)'
+
+# One failure-injection run against the compose services, appending a row to
+# results/results.csv. Needs `make up schema` first. See EXPERIMENTS.md.
+experiment:
+	go -C go run ./cmd/experiment -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)' \
+		-mode=$(MODE) -orders=$(ORDERS) -fail-rate=$(FAIL_RATE) -batch=$(BATCH) -seed=$(SEED) \
+		-relays=$(RELAYS) -hang=$(HANG) \
+		-results='$(CURDIR)/results/results.csv' -schema-dir='$(CURDIR)/db/schema'
+
+# Every configuration once per seed in SEEDS:
+#   - save-then-send, send-then-save and outbox at three fail rates (outbox at
+#     batch 100);
+#   - outbox at three batch sizes, at the default FAIL_RATE;
+#   - the broker hang on 1000 orders at fail rate 0.01: naive-hang and
+#     outbox-hang (batch 100, one relay) at 1s and 10s, and outbox-hang at 10s
+#     with two relays.
+# Slow: see EXPERIMENTS.md before running it.
+experiment-all:
+	@for seed in $(SEEDS); do \
+		for mode in save-then-send send-then-save outbox; do \
+			for rate in 0.001 0.01 0.05; do \
+				$(MAKE) --no-print-directory experiment MODE=$$mode FAIL_RATE=$$rate SEED=$$seed || exit 1; \
+			done; \
+		done; \
+		for batch in 10 100 500; do \
+			$(MAKE) --no-print-directory experiment MODE=outbox BATCH=$$batch SEED=$$seed || exit 1; \
+		done; \
+		for hang in 1s 10s; do \
+			$(MAKE) --no-print-directory experiment MODE=naive-hang ORDERS=1000 FAIL_RATE=0.01 HANG=$$hang SEED=$$seed || exit 1; \
+			$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=$$hang RELAYS=1 SEED=$$seed || exit 1; \
+		done; \
+		$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s RELAYS=2 SEED=$$seed || exit 1; \
+	done

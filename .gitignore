@@ -3,3 +3,9 @@ bin/
 coverage.out
 .DS_Store
 .env
+
+# Experiment output: results.csv is tracked, so the rows behind EXPERIMENTS.md
+# are reviewable. Anything else written to results/ stays local.
+patterns/*/results/*
+!patterns/*/results/.gitkeep
+!patterns/*/results/results.csv
