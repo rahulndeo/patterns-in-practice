@@ -67,14 +67,14 @@ to where it actually shows up in this repo:
   - There is a chance that the message will be delivered twice. Any consumer of the message needs to be able to deal with that safely.
   - Another process needs to be running and watched.
 
-  | Option | What could go wrong | Should this option be used? |
-  |---|---|---|
-  | Save, then send | Lost message | No, this is the problem we're trying to solve |
-  | Send, then save | Message delivered for an order that didn't get saved | No |
-  | Transaction spanning both systems | Slow and complicated to implement | Rarely |
-  | Outbox, using polling | Messages delivered later, never lost | Start here |
-  | Outbox, reading the database's change log | Messages delivered faster; needs Debezium | When the polling interval is too long |
-  | Don't deliver the message at all | Lost message | Only if losing it isn't a problem |
+| Option | What could go wrong | Should this option be used? |
+|---|---|---|
+| Save, then send | Lost message | No, this is the problem we're trying to solve |
+| Send, then save | Message delivered for an order that didn't get saved | No |
+| Transaction spanning both systems | Slow and complicated to implement | Rarely |
+| Outbox, using polling | Messages delivered later, never lost | Start here |
+| Outbox, reading the database's change log | Messages delivered faster; needs Debezium | When the polling interval is too long |
+| Don't deliver the message at all | Lost message | Only if losing it isn't a problem |
 
   ### Where this comes from
 
@@ -132,7 +132,7 @@ Each step is built separately, so you can see the problem before the fix.
 |---|---|---|---|
 | 1 | Save, then send | A message can be lost | Done |
 | 2 | The outbox | The message is no longer lost | Done |
-| 3 | Forced failures against both | How often each loses messages, and what the fix costs | Built; not yet run ([EXPERIMENTS.md](EXPERIMENTS.md)) |
+| 3 | Forced failures against both | How often each loses messages, and what the fix costs | Done; results in [EXPERIMENTS.md](EXPERIMENTS.md) |
 
 Design decisions are in [docs/adr/](../../docs/adr).
 
