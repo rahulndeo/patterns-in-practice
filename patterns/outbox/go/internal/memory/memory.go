@@ -33,10 +33,11 @@ type Store struct {
 	events map[string]bool // event ids in outbox, for the uniqueness check
 	seq    int64
 
-	// relayMu lets one ProcessPending run at a time, which is what
-	// FOR UPDATE SKIP LOCKED gives two relays against Postgres as far as any
-	// single row is concerned. Writers do not take it, so orders keep landing
-	// while a batch is out at the broker.
+	// relayMu lets one ProcessPending run at a time, so no row is ever in two
+	// batches. Postgres gets the same guarantee from FOR UPDATE SKIP LOCKED
+	// while letting passes overlap; this store does not model that overlap, so
+	// concurrent relays are tested only against Postgres. Writers do not take
+	// relayMu, so orders keep landing while a batch is out at the broker.
 	relayMu sync.Mutex
 }
 
