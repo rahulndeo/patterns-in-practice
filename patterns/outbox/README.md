@@ -132,7 +132,7 @@ Each step is built separately, so you can see the problem before the fix.
 |---|---|---|---|
 | 1 | Save, then send | A message can be lost | Done |
 | 2 | The outbox | The message is no longer lost | Done |
-| 3 | Forced failures against both | How often each loses messages, and what the fix costs | Built; not yet run ([EXPERIMENTS.md](EXPERIMENTS.md)) |
+| 3 | Forced failures against both | How often each loses messages, and what the fix costs | Done; results in [EXPERIMENTS.md](EXPERIMENTS.md) |
 
 Design decisions are in [docs/adr/](../../docs/adr).
 
