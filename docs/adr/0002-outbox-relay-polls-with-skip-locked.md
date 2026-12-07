@@ -55,13 +55,27 @@ The forces:
 
 ## Decision
 
-<!-- Written by the maintainer. Prompts:
-- Keep polling + SKIP LOCKED for this repo, or switch? If keeping, what would make you switch (a latency number, a throughput number)?
-- Is holding the claim transaction open across the publish acceptable here, given the broker can block? Or should increment 3 compare it with a lease column (claimed_until)?
-- Mark published rows, or delete them? Who prunes the table, and when?
-- Stop at the first refusal (strict order, one bad row blocks all), or skip and continue per aggregate?
-- Is insert-order `seq` good enough, given commit order can differ? At what point (several events per order) does it stop being good enough?
--->
+Keep the relay as built: poll the table, claim the oldest unpublished rows with
+`FOR UPDATE SKIP LOCKED`, publish them in order, mark them with `published_at`,
+and stop the batch at the first refusal.
+
+- **Polling over change data capture.** The point of this repo is to show the
+  mechanism, and polling keeps all of it in Go code a reader can step through.
+  Switch to `LISTEN/NOTIFY` (with polling kept as the fallback) or to CDC only
+  if a pattern here needs delivery delay well below the poll interval.
+- **Hold the claim transaction across the publish, for now.** It is the
+  simplest claim to reason about and to test. Increment 3 showed what it costs
+  under a slow broker; [ADR 0003](0003-bound-how-long-a-slow-broker-holds-the-relay-claim.md)
+  bounds that cost rather than replacing the model with a lease.
+- **Mark, don't delete.** The published rows are what the experiment measures
+  delay from. Pruning is a separate job, not built here.
+- **Stop at the first refusal.** Strict order matters more than throughput in
+  an example about not losing events. A poison row blocking everything behind
+  it is a known, documented gap, signalled by `attempts` and `last_error`.
+- **Insert-order `seq` is good enough** while each order has exactly one event.
+  It stops being good enough when an order can have several events written by
+  transactions that don't lock the order row first, or when more than one relay
+  runs and per-order order matters.
 
 ## Alternatives considered
 
@@ -74,9 +88,27 @@ The forces:
 
 ## Consequences
 
-<!-- Written by the maintainer. Prompts:
-- What gets easier: reading the code, running it, testing it?
-- What gets harder: latency floor, long transactions under a slow broker, table growth, poison rows?
-- What should increment 3 measure to test this decision?
-- What would you alert on in production? (CountPending, oldest unpublished created_at, max attempts)
--->
+Easier:
+
+- The whole relay is one query, one loop and one bookkeeping step, and every
+  path is covered by in-memory and Postgres tests.
+- Scaling out is adding relays: `SKIP LOCKED` already gives disjoint claims.
+
+Harder, as measured in increment 3 ([EXPERIMENTS.md](../../patterns/outbox/EXPERIMENTS.md)):
+
+- **Delay has a floor set by the poll interval.** With the 500 ms default, the
+  median delivery delay was about 285 to 320 ms at fail rates of 0.1% and 1%.
+- **Duplicates scale with batch size and failure rate,** because a relay crash
+  throws away its whole claimed batch. At a 1% crash rate, batch 10 produced
+  about 470 to 530 duplicates per 10,000 orders, batch 100 about 5,900 to
+  8,500, and batch 500 about 235,000 to 292,000, with delays in the tens of
+  seconds. Batch size is a duplicate-and-delay trade-off, not only a
+  throughput setting.
+- **A slow broker holds the claim open** for as long as it stays slow. That is
+  ADR 0003's subject.
+- **The table grows without bound** and a poison row blocks the relay, until
+  pruning and a dead-letter path exist.
+
+What to watch in a deployment of this design: `CountPending` (the backlog),
+the age of the oldest unpublished row, the maximum `attempts` on any row, and
+how long each claim transaction stays open.

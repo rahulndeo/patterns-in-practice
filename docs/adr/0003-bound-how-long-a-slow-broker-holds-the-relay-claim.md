@@ -36,16 +36,28 @@ claim, can last, and if so, where?
 
 ## Decision
 
-<!-- Written by the maintainer. Prompts:
-- Bound it at all for this repo, or document the risk and leave it?
-- If bounding: per-publish context deadline in the relay, a Postgres session
-  timeout on the relay's connection, or both? What value, and why that value
-  relative to broker.DefaultDeliveryTimeout?
-- What happens to the in-flight event when the bound fires: a failed attempt
-  and a retry on the next pass (a possible duplicate), or something else?
-- Does this push the repo toward the lease column that ADR 0002 lists as an
-  alternative?
--->
+Bound the claim from both sides, and keep the open-transaction model from ADR 0002:
+
+1. **A per-pass deadline in the relay.** `Relay.RunOnce` will give each pass a
+   context with a deadline (a new `WithPassTimeout` option, default 5s) and pass
+   it to `ProcessPending`. A healthy batch of 100 publishes takes milliseconds,
+   so 5s only ever fires on a slow broker. When it fires, the existing
+   cancellation path applies: `ProcessPending` records the events the broker
+   already acknowledged, records a failed attempt on the one that was hanging,
+   and commits. That path is already unit-tested.
+2. **A database backstop for when the Go side can't stop.** The relay's
+   connections will set `idle_in_transaction_session_timeout` to 60s. It covers
+   the case the deadline can't: a record stuck in flight inside the Kafka
+   client, which ignores its context. Postgres then ends the session and
+   releases the row locks.
+
+The duplicate this can cause is accepted: if the deadline fires after the
+broker received the hanging event, that one event goes out again on the next
+pass. Consumers must already de-duplicate on `event_id`.
+
+A lease column stays an alternative, not the plan. Revisit it if claims need
+to outlive the database session, for example when publishing moves to a
+separate worker.
 
 ## Alternatives considered
 
@@ -71,10 +83,25 @@ claim, can last, and if so, where?
 
 ## Consequences
 
-<!-- Written by the maintainer. Prompts:
-- What changes in the numbers above if the bound is added? Which increment-3
-  run would you repeat to show it?
-- What new failure does the bound introduce (duplicates after a timeout), and
-  how is it tested?
-- What should an operator alert on: max claim age, CountPending, attempts?
--->
+Easier:
+
+- The longest a slow broker can hold a claim becomes about 5s, instead of
+  however long the broker stays slow. Increment 3 measured 20 to 30s claims
+  with 10s hangs and one relay.
+- After a hang, the relay retries within one pass deadline plus a poll
+  interval, instead of waiting out the whole hang.
+
+Harder:
+
+- A new failure to test: a deadline that fires after the broker has the
+  event. It needs a test showing exactly one extra delivery, and no loss.
+- Two settings to keep consistent: the pass deadline must stay well below the
+  Postgres backstop, or the backstop fires first and the acknowledged events
+  in that batch are sent again.
+- A broker that is slow for every publish now produces repeated failed passes
+  rather than one long one. `attempts` and `last_error` show it, and the backlog
+  grows either way.
+
+To confirm it: repeat the `outbox-hang` runs at a 10s hang, with one and two
+relays, and compare `max_claim_ms`, `max_delay_ms` and `duplicate` against
+the increment 3 rows.
