@@ -4,9 +4,9 @@
 # changes here.
 PATTERNS := $(wildcard patterns/*)
 
-.PHONY: test test-integration lint build up down demo demo-real
+.PHONY: test test-integration lint vuln build up down demo demo-real
 
-test test-integration lint build up down demo demo-real:
+test test-integration lint vuln build up down demo demo-real:
 	@for p in $(PATTERNS); do \
 		if [ -f "$$p/Makefile" ]; then \
 			echo "==> $$p ($@)"; \

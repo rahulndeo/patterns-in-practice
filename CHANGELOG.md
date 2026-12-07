@@ -6,6 +6,38 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- CI job that runs the integration tests against Postgres and Redpanda, and a
+  `govulncheck` step (`make vuln`).
+- `docs/adr/0003`: bounding how long a slow broker can hold the relay's claim.
+  Proposed; Decision and Consequences left to the maintainer.
+- `scripts/prepublish_check.sh`: checks for secrets, large or binary files and
+  required project files before a release.
+
+### Changed
+
+- Root README: filled in why the repo exists, a quickstart and when not to use
+  it; the tagline now matches the code (Go only, so far).
+- Outbox README: fixed lists that rendered as code blocks, removed stale
+  "increment 3 will…" text, stated the Go version, replaced a placeholder with sourced
+  background, and corrected the claim that step 3 kills processes (it
+  simulates the crash in one process).
+- Contributor tooling files (`.claude/`, `CLAUDE.md`) are no longer tracked.
+
+## [0.1.0] - 2026-11-29
+
+### Added
+
+- Transactional outbox, increment 3: failure-injection and broker-hang
+  experiments.
+  - `go/cmd/experiment` and `go/internal/experiment`: modes `save-then-send`,
+    `send-then-save`, `outbox`, `naive-hang` and `outbox-hang`; a seeded
+    failure injector; and a reconciler that counts lost, ghost and duplicate
+    events against what a consumer received.
+  - `results/results.csv`: 57 runs over seeds 1 to 3, summarised in
+    `EXPERIMENTS.md`.
+  - `make experiment` and `make experiment-all`, with `PLACE_TIMEOUT` for a
+    caller with a request deadline.
+  - `naive.SendThenSaveService` moved into `go/internal/naive`.
 - Initial project structure.
 - A `patterns/<name>/` layout, anticipating more patterns and more languages
   than one. The root `Makefile` fans `test`, `lint`, `build` and the rest out
@@ -49,3 +81,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - Each pattern's Go module is independent; the outbox one is
   `.../patterns-in-practice/patterns/outbox/go`, on the `go 1.26` directive
   franz-go v1.22 requires.
+
+[Unreleased]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/rahulndeo/patterns-in-practice/releases/tag/v0.1.0

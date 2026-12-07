@@ -4,6 +4,11 @@ coverage.out
 .DS_Store
 .env
 
+# Local contributor tooling (AI assistant settings, agents, hooks). Kept on
+# the maintainer's machine, not published.
+.claude/
+CLAUDE.md
+
 # Experiment output: results.csv is tracked, so the rows behind EXPERIMENTS.md
 # are reviewable. Anything else written to results/ stays local.
 patterns/*/results/*

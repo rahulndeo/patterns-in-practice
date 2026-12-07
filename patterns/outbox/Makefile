@@ -1,4 +1,4 @@
-.PHONY: test test-integration lint build up down schema demo demo-real demo-outbox demo-outbox-real experiment experiment-all
+.PHONY: test test-integration lint vuln build up down schema demo demo-real demo-outbox demo-outbox-real experiment experiment-all
 
 # Matches the credentials in docker-compose.yml. Local throwaway values.
 PG_DSN ?= postgres://orders:orders@localhost:5432/orders?sslmode=disable
@@ -36,6 +36,11 @@ test-integration:
 lint:
 	go -C go vet ./...
 	@test -z "$$(gofmt -l go)" || (gofmt -l go && exit 1)
+
+# Known vulnerabilities in the module and its dependencies that the code
+# actually calls.
+vuln:
+	go -C go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 build:
 	go -C go build -o ../bin/naive-dual-write ./cmd/naive-dual-write
