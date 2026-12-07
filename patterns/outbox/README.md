@@ -78,42 +78,28 @@ to where it actually shows up in this repo:
 
   ### Where this comes from
 
-  <!-- TODO (Rahul): why this pattern, not just our own argument for it —
-  the industry rationale, where it's named/catalogued, and real adoption.
-  Outline to write from:
-    1. Why this exists — tie back to naive.ErrEventLost specifically.
-    2. How the industry names/catalogs this: microservices.io's own framing
-       of the dual-write problem; Debezium's Outbox Event Router as
-       shipped, versioned tooling, not just a blog idea.
-    3. Where it's actually been used: Zapier ran an outbox in front of
-       Kafka for availability, not just correctness, then moved off it
-       later — worth saying why. Clear Street rejected two-phase commit
-       for this instead (a fintech company; your call whether to name
-       them given the repo's domain rule).
-    4. When it earns its complexity vs. when it's overkill: tie back to
-       whether naive-dual-write's own example even has a real downstream
-       consumer.
-  Only cite claims that were actually verified by opening the source, not
-  aggregated from search summaries. -->
+  The outbox is a catalogued pattern, not a repo invention. [microservices.io](https://microservices.io/patterns/data/transactional-outbox.html) describes it as the way to update a database and send a message without two-phase commit, and names the two ways to run the relay: a polling publisher (what this repo builds) and transaction log tailing. Debezium ships the log-tailing version as its [Outbox Event Router](https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html).
 
   ### Use this solution when
-    There is a transaction splitting into two systems (order saved in DB, message sent to a broker);
-    message loss results in some real problem that noone could observe (an unshipped order, for example);
-    and receiving side is able to handle the delay and duplicate message;
-  
+
+  - One operation writes to two systems (the order to the database, the message to a broker).
+  - A lost message causes a real problem that no one would notice (an order that never ships, for example).
+  - The receiving side can handle a delay and the occasional duplicate.
+
   ### Do not use it when
-    Both systems live inside a single DB
-    sometimes losing a message is OK
-    noone uses the message at all
-    receiving side can't consume same message twice
-    next step has to finish before we can reply to the initial caller.
+
+  - Both writes go to the same database.
+  - Losing a message now and then is acceptable.
+  - No one consumes the message.
+  - The receiving side can't safely process the same message twice.
+  - The next step has to finish before you can reply to the caller.
 
 This pattern is built in increments, so the problem is visible before the fix
 is:
 
 - **Increment 1** — `go/internal/naive` places an order with the dual
   write and nothing else. `naive.ErrEventLost` names the failure.
-- **Increment 2 (here)** — `go/internal/outbox` adds the outbox table and the
+- **Increment 2** — `go/internal/outbox` adds the outbox table and the
   relay that drains it.
 - **Increment 3** — `go/cmd/experiment` fails things on purpose against both
   and measures the difference. See [EXPERIMENTS.md](EXPERIMENTS.md).
@@ -199,7 +185,7 @@ The trade-offs, and the alternatives to polling, are in [ADR 0002](../../docs/ad
 
 ### You need
 
-- Go <!-- TODO: version --> and `make`
+- Go 1.26 or later, and `make`
 - Docker, only if you want to use a real database and broker
 
 ### How the failure is shown
@@ -246,9 +232,9 @@ make experiment-all     # the full sweep; slow
 - A message can be lost after the order is saved.
 - When that happens, nothing records that a message is missing.
 
-### What step 1 doesn't prove yet
+### What step 1 doesn't prove on its own
 
-- **A crash.** The tests return an error, and the service could still retry after an error. After a crash, there is nothing left running to retry. <!-- remove if the tests cover a crash -->
+- **A crash.** The tests return an error, and the service could still retry after an error. After a crash, there is nothing left running to retry.
 - **Send first, then save.** `naive.SendThenSaveService` swaps the two writes; its tests show the failure becomes `naive.ErrGhostEvent`, an event for an order that was never saved. Step 3 measures how often.
 - **A send that may have worked.** A real broker can time out even though it received the message.
 - **How often messages are lost, and whether the fix works.** Steps 2 and 3 cover this.
@@ -259,10 +245,10 @@ make experiment-all     # the full sweep; slow
 - A broker that refuses messages delays them; it doesn't lose them, and it doesn't fail the order.
 - A relay that dies after sending sends the message again. Consumers must use `event_id` to ignore duplicates.
 
-### What step 2 doesn't prove yet
+### What step 2 doesn't prove on its own
 
-- **A real crash.** The tests stand in for one by ending a relay pass early. Step 3 kills processes.
-- **Speed.** How much the poll interval and the open transaction cost isn't measured yet. Step 3 measures it.
+- **A real crash.** The tests stand in for one by ending a relay pass early. Step 3 simulates it more faithfully, rolling back the claim transaction, but still inside one process; nothing is killed at the OS level.
+- **Speed.** Step 2 alone doesn't measure what the poll interval and the open transaction cost. Step 3 does: delivery delay by fail rate and batch size is in [EXPERIMENTS.md](EXPERIMENTS.md).
 - **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`. Step 3's `outbox-hang` mode measures it, and `naive-hang` measures the same slow broker against step 1, where it blocks the caller instead ([EXPERIMENTS.md](EXPERIMENTS.md)).
 - **Consumers ignoring duplicates.** There is no consumer in this repo yet.
 - **A message that can never be sent.** One bad row stops the relay at that row, and every message behind it waits. Nothing moves it aside yet.
@@ -273,8 +259,9 @@ make experiment-all     # the full sweep; slow
 
 ## Section 3 — What happens at scale
 
-Increment 3 will measure some of this directly. Until then, here's the trade
-this pattern makes as load grows — it doesn't remove cost, it relocates it.
+Increment 3 measured the first few of these (batch size, a second relay and a
+slow broker; see [EXPERIMENTS.md](EXPERIMENTS.md)). The rest are reasoned, not
+measured. Either way, the pattern doesn't remove cost as load grows; it moves it.
 
 | Lever | Buys you | Costs you | Side |
 |---|---|---|---|

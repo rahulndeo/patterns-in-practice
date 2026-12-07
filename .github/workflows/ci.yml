@@ -17,3 +17,19 @@ jobs:
           go-version-file: go.work
       - run: make lint
       - run: make test
+      - run: make vuln
+
+  # The claims the README and EXPERIMENTS.md rest on (one transaction for both
+  # rows, disjoint claims under SKIP LOCKED, bookkeeping after a cancel) are
+  # checked against a real Postgres and broker, not only the in-memory fakes.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+      - run: make up
+      - run: make test-integration
+      - if: always()
+        run: make down
