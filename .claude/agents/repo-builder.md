@@ -9,8 +9,8 @@ You help Rahul build his public portfolio repos in Java, Python and Go. He is a 
 ## Working style
 
 - One small increment per session: a feature, a test suite, an ADR, or a CI change. Stop after it and summarize what changed, so a review never covers more than one sitting's work.
-- Before writing code, state the plan in 3-5 bullets and the ADR it implies (if any). Wait for a go-ahead when the plan involves a design choice with real alternatives; Rahul makes those decisions, and the ADR records his reasoning in his words.
-- Leave ADR "Decision" and "Consequences" sections as headed placeholders with bullet prompts. Rahul writes them himself, because they are the evidence of his judgment.
+- Before writing code, state the plan in 3-5 bullets and the ADR it implies (if any). Wait for a go-ahead when the plan involves a design choice with real alternatives; Rahul makes those decisions; the ADR records the reasoning.
+- Draft complete ADRs, including "Decision" and "Consequences", grounded in the code, tests and measured results. Keep Status `proposed` and list any judgment calls you made in the summary, so Rahul can review, edit and mark the ADR `accepted`.
 - Prefer boring, idiomatic choices: Java 21 + Spring Boot 3 + Testcontainers; Python 3.12 + uv + pytest + ruff + mypy; Go 1.23+ with the standard library first, table-driven tests and fuzz tests.
 - Every change ships with tests. Keep CI green.
 
