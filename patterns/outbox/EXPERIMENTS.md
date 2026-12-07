@@ -401,4 +401,62 @@ Slow broker, outbox relay (`outbox-hang`, 1000 orders, fail_rate 0.01, batch 100
 
 ### What the results show
 
-<!-- Written by the maintainer, from the rows above. -->
+Ranges below are across seeds 1 to 3. They come from one laptop and simulated
+failures (see [Limits](#limits-to-keep-in-mind-when-reading-results)), so read
+them for direction and shape, not size.
+
+**1. Swapping the two writes changes the failure, it doesn't remove it.** Every
+injected failure in `save-then-send` became a lost event, and every one in
+`send-then-save` became a ghost event, one for one: for the same seed and rate
+the counts match exactly (for example 95, 87 and 81 at a 1% rate). Neither
+ordering of a dual write is safe; they only choose which side is wrong.
+
+**2. The outbox lost nothing.** No `outbox` run, at any fail rate or batch
+size, had a lost or a ghost event. The cost moved to duplicates and delay.
+
+**3. At low failure rates the cost is mostly the poll interval.** With batch
+100 at a 0.1% or 1% rate, the median delay was about 285 to 320 ms and p99
+about 500 to 530 ms, against the 500 ms poll interval. Duplicates were about
+180 to 660 per 10,000 orders at 0.1%, and about 5,900 to 8,500 at 1%.
+
+**4. Batch size and failure rate together decide whether the relay keeps up.**
+A crash anywhere in a batch rolls back the whole batch, so a batch only
+commits if all its publishes succeed: a probability of (1 − rate)^batch. That
+is about 90% for batch 10 at 1%, 37% for batch 100 at 1%, and under 1% for
+both batch 500 at 1% and batch 100 at 5%. The results follow that line:
+
+- Batch 10 at 1%: about 470 to 530 duplicates, median delay about 290 ms.
+- Batch 500 at 1%: about 235,000 to 292,000 duplicates, median delay 18 to 40 s.
+- Batch 100 at 5%: about 300,000 to 351,000 duplicates (30 to 35 extra
+  deliveries per order), median delay 39 to 54 s.
+
+Batch size is a duplicate-and-delay setting, not only a throughput one. A
+relay that crashes often needs small batches, or bookkeeping that survives a
+crash part-way through a batch.
+
+**5. A slow broker blocks the dual write's caller, and a deadline turns that
+into data loss.** In `naive-hang`, the longest `PlaceOrder` call matched the
+hang (about 1 s and 10 s). With a 5 s caller deadline, every hang that hit the
+deadline became a lost event (11, 14 and 7, equal to the number of hangs).
+
+**6. The outbox keeps the caller fast, but the relay holds its claim for the
+whole slowdown.** In `outbox-hang`, the longest `PlaceOrder` stayed between 7
+and 17 ms at every hang length, and nothing was lost or duplicated. The relay
+paid instead:
+
+- With one relay, the longest claim was 2 to 3 times the hang (about 2 to 3 s
+  for 1 s hangs, 20 to 30 s for 10 s hangs), because several hangs can land in
+  one batch and add up.
+- That spread to every row behind it: with 10 s hangs, the longest delivery
+  delay was about 70 to 140 s.
+- A second relay cut the longest delay to about 40 to 70 s, because `SKIP
+  LOCKED` lets it drain other rows. It didn't shorten the longest claim, which
+  was 20 to 40 s.
+- A 5 s caller deadline changed nothing for the outbox, because its caller
+  never waits on the broker.
+
+**The unexpected finding:** nothing bounded the hang. The relay sets no
+deadline of its own, and Postgres's `idle_in_transaction_session_timeout` and
+`transaction_timeout` are off by default, so the claim transaction stayed open
+for as long as the broker was slow. [ADR 0003](../../docs/adr/0003-bound-how-long-a-slow-broker-holds-the-relay-claim.md)
+proposes how to bound it.
