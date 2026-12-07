@@ -9,7 +9,7 @@
 
 ## Decision
 
-<!-- What was decided, in a few sentences. Written by the maintainer. -->
+<!-- What was decided, in a few sentences. -->
 
 ## Alternatives considered
 
@@ -17,4 +17,4 @@
 
 ## Consequences
 
-<!-- What gets easier, what gets harder, and what to watch. Written by the maintainer. -->
+<!-- What gets easier, what gets harder, and what to watch. -->

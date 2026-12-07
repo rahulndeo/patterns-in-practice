@@ -13,7 +13,7 @@ This is one of Rahul Narayandeo's public portfolio repos. It is built on persona
 
 - Work in small increments: one feature, test suite, ADR, or CI change per session.
 - Ship tests with every change and keep CI green.
-- Leave ADR Decision and Consequences sections for Rahul to write.
+- Draft complete ADRs, Decision and Consequences included, grounded in the code, tests and measured results. Keep Status `proposed`; Rahul reviews, edits and marks it `accepted`.
 - Run `/prepublish` before any release or visibility change.
 - If the session context names a planctl task, finish the increment, then run `planctl review <id>`. Never `planctl done`.
 
