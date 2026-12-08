@@ -6,6 +6,35 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Transactional outbox, increment 4: bounds on how long a slow broker can hold
+  the relay's claim (ADR 0003).
+  - `outbox.WithPassTimeout` and `outbox.DefaultPassTimeout` (5s): a deadline
+    on each relay pass.
+  - `postgres.WithRelayIdleTimeout` and `postgres.DefaultRelayIdleTimeout`
+    (60s): `idle_in_transaction_session_timeout` on each claim transaction,
+    set for that transaction only.
+  - Experiment flags `-pass-timeout` and `-relay-idle-timeout`, CSV columns
+    `pass_timeout_ms` and `relay_idle_timeout_ms`, and `make
+    experiment-timeouts`, which writes `results/increment-4.csv`.
+- EXPERIMENTS.md: "What the results show" for increment 3.
+- ADRs 0002 and 0003: Decision and Consequences drafted, still proposed.
+
+### Changed
+
+- `make experiment` appends to `$(RESULTS)`, by default
+  `results/scratch.csv`. `results/results.csv` is frozen as the increment 3
+  record, and the experiment refuses to append to a results file whose header
+  differs from its own.
+- A relay built with `outbox.NewRelay` now has a 5s pass deadline by default,
+  and a store from `postgres.Open` sets a 60s idle timeout on each claim. Pass
+  `WithPassTimeout(0)` or `WithRelayIdleTimeout(0)` for the earlier, unbounded
+  behaviour. The experiment sets neither unless asked, so increment 3's runs
+  reproduce as they were.
+
+## [0.1.2] - 2026-12-07
+
+### Added
+
 - CI job that runs the integration tests against Postgres and Redpanda, and a
   `govulncheck` step (`make vuln`).
 - `docs/adr/0003`: bounding how long a slow broker can hold the relay's claim.
@@ -82,5 +111,6 @@ All notable changes to this project are documented here. The format follows [Kee
   `.../patterns-in-practice/patterns/outbox/go`, on the `go 1.26` directive
   franz-go v1.22 requires.
 
-[Unreleased]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/rahulndeo/patterns-in-practice/releases/tag/v0.1.0

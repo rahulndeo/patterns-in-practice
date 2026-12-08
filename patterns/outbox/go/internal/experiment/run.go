@@ -31,6 +31,13 @@ type Config struct {
 	// way a request handler might set one. Zero, the default, sets none,
 	// which is what naive.Service and outbox.Service do themselves.
 	PlaceTimeout time.Duration
+	// PassTimeout, if positive, is the relay's deadline on each pass
+	// (outbox.WithPassTimeout). Zero sets none, which is how increment 3 ran.
+	PassTimeout time.Duration
+	// RelayIdleTimeout records the claim transaction's
+	// idle_in_transaction_session_timeout (postgres.WithRelayIdleTimeout).
+	// The store applies it; Run only reports it. Zero means none.
+	RelayIdleTimeout time.Duration
 	// ConsumeTimeout bounds how long Run waits, after the last write, for the
 	// consumer to receive every event the broker acknowledged.
 	ConsumeTimeout time.Duration
@@ -54,6 +61,12 @@ func (c Config) validate() error {
 	}
 	if c.PlaceTimeout < 0 {
 		return fmt.Errorf("place timeout must not be negative, got %v", c.PlaceTimeout)
+	}
+	if c.PassTimeout < 0 {
+		return fmt.Errorf("pass timeout must not be negative, got %v", c.PassTimeout)
+	}
+	if c.RelayIdleTimeout < 0 {
+		return fmt.Errorf("relay idle timeout must not be negative, got %v", c.RelayIdleTimeout)
 	}
 	if c.Mode.Hangs() && c.Hang <= 0 {
 		return fmt.Errorf("hang must be positive, got %v", c.Hang)
@@ -301,6 +314,7 @@ func runRelay(ctx context.Context, store *hookedStore, pub outbox.Publisher, cfg
 		relay := outbox.NewRelay(store, pub,
 			outbox.WithBatchSize(cfg.BatchSize),
 			outbox.WithPollInterval(cfg.PollInterval),
+			outbox.WithPassTimeout(cfg.PassTimeout),
 			outbox.WithLogger(log))
 		crashed, err := drainUntilCrash(ctx, relay)
 		switch {

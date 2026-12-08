@@ -103,6 +103,9 @@ is:
   relay that drains it.
 - **Increment 3** — `go/cmd/experiment` fails things on purpose against both
   and measures the difference. See [EXPERIMENTS.md](EXPERIMENTS.md).
+- **Increment 4** — bounds how long a slow broker can hold the relay's claim:
+  a deadline on each relay pass, and a Postgres idle timeout on the claim
+  transaction ([ADR 0003](../../docs/adr/0003-bound-how-long-a-slow-broker-holds-the-relay-claim.md)).
 
 Decisions land in [`docs/adr/`](../../docs/adr/) at the repo root as they're
 made.
@@ -119,6 +122,7 @@ Each step is built separately, so you can see the problem before the fix.
 | 1 | Save, then send | A message can be lost | Done |
 | 2 | The outbox | The message is no longer lost | Done |
 | 3 | Forced failures against both | How often each loses messages, and what the fix costs | Done; results in [EXPERIMENTS.md](EXPERIMENTS.md) |
+| 4 | Bounds on the relay's claim | A slow broker no longer holds the claim for as long as it is slow | Built and unit-tested; measurements pending |
 
 Design decisions are in [docs/adr/](../../docs/adr).
 
@@ -218,12 +222,17 @@ make demo-outbox-real   # run the step 2 demo against them
 make down               # stop them and delete their data
 ```
 
-To measure step 3 (needs `make up schema`; each run appends a row to `results/results.csv`, which is tracked):
+To measure steps 3 and 4 (needs `make up schema`):
 
 ```sh
-make experiment         # one run; MODE, ORDERS, FAIL_RATE, BATCH, SEED override it
-make experiment-all     # the full sweep; slow
+make experiment            # one run; MODE, ORDERS, FAIL_RATE, BATCH, SEED override it
+make experiment-all        # the increment 3 sweep; slow
+make experiment-timeouts   # the increment 4 runs, with ADR 0003's bounds set
 ```
+
+Each run appends a row to `$(RESULTS)`, by default `results/scratch.csv`
+(untracked). `experiment-timeouts` writes `results/increment-4.csv`. The
+increment 3 rows in `results/results.csv` are frozen.
 
 [EXPERIMENTS.md](EXPERIMENTS.md) explains what each mode's injected failure is, how lost, ghost and duplicate events and the delay are measured, and the CSV columns.
 
@@ -249,7 +258,7 @@ make experiment-all     # the full sweep; slow
 
 - **A real crash.** The tests stand in for one by ending a relay pass early. Step 3 simulates it more faithfully, rolling back the claim transaction, but still inside one process; nothing is killed at the OS level.
 - **Speed.** Step 2 alone doesn't measure what the poll interval and the open transaction cost. Step 3 does: delivery delay by fail rate and batch size is in [EXPERIMENTS.md](EXPERIMENTS.md).
-- **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`. Step 3's `outbox-hang` mode measures it, and `naive-hang` measures the same slow broker against step 1, where it blocks the caller instead ([EXPERIMENTS.md](EXPERIMENTS.md)).
+- **A broker that hangs.** A send that never returns holds the relay's transaction and row locks open. See `broker.DefaultDeliveryTimeout`. Step 3's `outbox-hang` mode measures it, and `naive-hang` measures the same slow broker against step 1, where it blocks the caller instead ([EXPERIMENTS.md](EXPERIMENTS.md)). Step 4 bounds it: `outbox.WithPassTimeout` (default 5s) and `postgres.WithRelayIdleTimeout` (default 60s).
 - **Consumers ignoring duplicates.** There is no consumer in this repo yet.
 - **A message that can never be sent.** One bad row stops the relay at that row, and every message behind it waits. Nothing moves it aside yet.
 - **More than one relay, in order.** Two relays never send the same row, but they can send one order's messages out of order. This only becomes a problem once an order has more than one message.

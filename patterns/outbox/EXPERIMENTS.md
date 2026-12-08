@@ -103,9 +103,11 @@ The draw uses the same injector, the same seeded `-fail-rate` and the same
 injection point (`DuringPublish`) in both modes. Only the publisher it sits in
 differs: the request path's in `naive-hang`, the relay's in `outbox-hang`.
 
-### What bounds a slow publish today
+### What bounded a slow publish in increment 3
 
-Nothing in either write path bounds a publish except the caller's context:
+Increment 4 adds two bounds on the relay's side ([below](#increment-4-bounding-the-claim)).
+In increment 3, and in any run that leaves them unset, nothing in either write
+path bounds a publish except the caller's context:
 
 - `naive.Service.PlaceOrder` sets no deadline of its own, so a caller waits for
   as long as the broker takes, with the order already committed.
@@ -244,6 +246,7 @@ make experiment MODE=naive-hang ORDERS=1000 HANG=10s
 make experiment MODE=outbox-hang ORDERS=1000 HANG=10s RELAYS=2
 
 make experiment-all        # every configuration below, once per seed in SEEDS (default 1 2 3)
+make experiment-timeouts   # increment 4: see below
 
 make down                  # stop them and delete their data
 ```
@@ -276,15 +279,23 @@ single pass.
 - The other runs repeat three times as well. Of those, `outbox` at BATCH=500 is
   likely to take longest, for the reason given under the limits above.
 
-Each run prints its counts and appends one row to `results/results.csv`,
-writing the header first if the file is new. `results/results.csv` is tracked
-in git, so the rows behind the tables below can be reviewed and committed.
-Anything else written to `results/` is ignored.
+Each run prints its counts and appends one row to the file named by `RESULTS`
+(default `results/scratch.csv`, untracked), writing the header first if the
+file is new. Two results files are tracked in git, so the rows behind the
+tables below can be reviewed:
+
+- `results/results.csv`: the 57 increment 3 runs. It is frozen. Its header
+  predates the timeout columns, and the experiment refuses to append rows that
+  would not line up with it.
+- `results/increment-4.csv`: written by `make experiment-timeouts`.
 
 The Makefile passes `RELAYS` (default 1) and `HANG` (default 5s) to every run;
 the modes that do not use them ignore them. It passes `-place-timeout` only
 when `PLACE_TIMEOUT` is set (for example `PLACE_TIMEOUT=5s`); it is empty by
-default, which sets no deadline. The binary takes a few flags the
+default, which sets no deadline. `PASS_TIMEOUT` and `RELAY_IDLE_TIMEOUT`
+work the same way for `-pass-timeout` and `-relay-idle-timeout`: unset, the
+experiment sets neither bound, as in increment 3, even though the relay and the
+store default to 5s and 60s when used on their own. The binary takes a few flags the
 Makefile does not set: `-poll-interval`, `-consume-timeout`,
 `-timeout` and `-keep`. Run `go -C go run ./cmd/experiment -h` for the full
 list.
@@ -318,10 +329,13 @@ list.
 | `max_delay_ms` | Largest commit-to-first-delivery delay; blank if nothing was delivered |
 | `max_place_order_ms` | Longest single `PlaceOrder` call, all modes |
 | `place_timeout_ms` | The `-place-timeout` deadline on each `PlaceOrder` call; blank when none was set |
+| `pass_timeout_ms` | The relay's deadline on each pass (`-pass-timeout`); blank when none was set, and for the naive modes |
+| `relay_idle_timeout_ms` | `idle_in_transaction_session_timeout` on the relay's claim (`-relay-idle-timeout`); blank when none was set, and for the naive modes |
 
 The columns from `relays` onwards were added after the first version of the
-file. New columns only ever go on the end, so an older results file still
-lines up column for column with a newer one.
+file, and new columns only ever go on the end. Rows are never appended to a
+file whose header differs from the current one, so every file is one
+consistent table.
 
 ## Results
 
@@ -460,3 +474,47 @@ deadline of its own, and Postgres's `idle_in_transaction_session_timeout` and
 `transaction_timeout` are off by default, so the claim transaction stayed open
 for as long as the broker was slow. [ADR 0003](../../docs/adr/0003-bound-how-long-a-slow-broker-holds-the-relay-claim.md)
 proposes how to bound it.
+
+## Increment 4: bounding the claim
+
+[ADR 0003](../../docs/adr/0003-bound-how-long-a-slow-broker-holds-the-relay-claim.md)
+bounds how long a slow broker can hold the relay's claim, from two sides:
+
+- **A deadline on each relay pass** (`outbox.WithPassTimeout`, default 5s).
+  When it fires mid-batch, `ProcessPending` records what the broker
+  acknowledged and a failed attempt on the event in flight, and commits. That
+  event is offered again on the next pass.
+- **A database backstop** (`postgres.WithRelayIdleTimeout`, default 60s). The
+  claim transaction sets `idle_in_transaction_session_timeout` for itself only,
+  so Postgres ends the session if a publish is stuck where the deadline can't
+  reach it, inside the broker client. The claim then rolls back, and any of its
+  events the broker already acknowledged are sent again.
+
+What the tests already show (`make test`, and `make test-integration` for the
+Postgres ones):
+
+- `TestPassTimeoutBoundsAStalledPublish`: a stalled publish ends at the
+  deadline; the events before it are recorded, it gets a failed attempt, and
+  the next pass delivers it, once.
+- `TestPassTimeoutCapsTheClaim`: in the experiment harness, an hour-long
+  simulated hang holds the claim for about the 50 ms test deadline, and every
+  event still arrives exactly once.
+- `TestRelayIdleTimeoutReleasesAStuckClaim` (Postgres): a publish that ignores
+  its context holds the claim only until the idle timeout; a second relay then
+  claims and sends the row, and the stuck one's publish makes it a duplicate.
+- `TestRelayIdleTimeoutIsLocalToTheClaim` (Postgres): the setting does not leak
+  to the connections the writers use.
+
+### Results
+
+<!-- Not run yet. Fill from results/increment-4.csv after
+`make experiment-timeouts`, against the matching increment 3 rows above:
+outbox-hang at 10s (one and two relays: max_claim_ms, max_delay_ms,
+duplicate, lost), outbox-hang at 1s (should be unchanged), and outbox at
+1% / batch 100 (no regression in lost, duplicate, p99). -->
+
+One limit carries over: the simulated hang happens before the broker client
+sees the event, so a pass deadline that cuts it short never produces a
+duplicate here. A real publish cut short after the broker received the record
+would. The Postgres test above covers that case for the backstop, not for the
+deadline.

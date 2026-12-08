@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,6 +56,7 @@ func TestAppendCSVWritesTheHeaderOnce(t *testing.T) {
 		"1", "12", "1", "10", "12", "0", "0", "2", "2.000", "3.000", "false",
 		"1", "", "", "40.000", "3.000",
 		"0.500", "",
+		"", "",
 	}
 	if !slices.Equal(rows[1], want) {
 		t.Errorf("row = %q\nwant  %q", rows[1], want)
@@ -148,5 +150,40 @@ func TestCSVHeaderKeepsTheOriginalColumnsFirst(t *testing.T) {
 	}
 	if !slices.Equal(CSVHeader[:len(original)], original) {
 		t.Errorf("CSVHeader starts %q, want %q", CSVHeader[:len(original)], original)
+	}
+}
+
+func TestRowRecordsTheRelayTimeoutsOnlyForRelayModes(t *testing.T) {
+	pass, idle := slices.Index(CSVHeader, "pass_timeout_ms"), slices.Index(CSVHeader, "relay_idle_timeout_ms")
+	if pass < 0 || idle < 0 {
+		t.Fatal("CSVHeader is missing pass_timeout_ms or relay_idle_timeout_ms")
+	}
+	cfg := Config{Mode: OutboxHang, Orders: 1, BatchSize: 100, PollInterval: time.Second, Hang: time.Second}
+	r := Row{Config: cfg}
+	if f := r.Fields(); f[pass] != "" || f[idle] != "" {
+		t.Errorf("unset timeouts = %q, %q; want both blank", f[pass], f[idle])
+	}
+	r.Config.PassTimeout, r.Config.RelayIdleTimeout = 5*time.Second, time.Minute
+	if f := r.Fields(); f[pass] != "5000.000" || f[idle] != "60000.000" {
+		t.Errorf("timeouts = %q, %q; want 5000.000 and 60000.000", f[pass], f[idle])
+	}
+	r.Config.Mode = NaiveHang
+	if f := r.Fields(); f[pass] != "" || f[idle] != "" {
+		t.Errorf("naive-hang timeouts = %q, %q; want both blank: there is no relay", f[pass], f[idle])
+	}
+}
+
+func TestAppendCSVRefusesAFileWithAnOlderHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "results.csv")
+	older := strings.Join(CSVHeader[:len(CSVHeader)-2], ",") + "\n"
+	if err := os.WriteFile(path, []byte(older), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	row := Row{Config: Config{Mode: SaveThenSend, Orders: 1}}
+	if err := AppendCSV(path, row); err == nil || !strings.Contains(err.Error(), "new file") {
+		t.Fatalf("AppendCSV() error = %v, want a refusal that names a new file", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != older {
+		t.Errorf("file changed after a refused append:\n%s", b)
 	}
 }

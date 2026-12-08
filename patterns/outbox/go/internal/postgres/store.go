@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,14 +42,38 @@ type execer interface {
 // constraint violation.
 const uniqueViolation = "23505"
 
+// DefaultRelayIdleTimeout is the database's own bound on a relay's claim: how
+// long the claim transaction may sit idle while the relay waits on the broker
+// before Postgres ends the session and releases its row locks. It backs up the
+// relay's pass deadline for the case that deadline cannot reach, a publish
+// stuck inside the broker client. See docs/adr/0003.
+const DefaultRelayIdleTimeout = 60 * time.Second
+
 // Store writes orders to the orders table.
 type Store struct {
 	pool *pgxpool.Pool
+	// relayIdleTimeout, when positive, is set as
+	// idle_in_transaction_session_timeout on each claim transaction.
+	relayIdleTimeout time.Duration
+}
+
+// Option configures a Store.
+type Option func(*Store)
+
+// WithRelayIdleTimeout sets the claim transaction's
+// idle_in_transaction_session_timeout. When it fires, Postgres ends the relay's
+// session: the claim rolls back, its rows are offered again, and any of them
+// the broker already acknowledged are sent twice. Zero or a negative value
+// leaves the server's setting alone, which is off by default.
+func WithRelayIdleTimeout(d time.Duration) Option {
+	return func(s *Store) {
+		s.relayIdleTimeout = max(d, 0)
+	}
 }
 
 // Open connects to dsn and verifies the connection before returning. The caller
 // must Close the Store.
-func Open(ctx context.Context, dsn string) (*Store, error) {
+func Open(ctx context.Context, dsn string, opts ...Option) (*Store, error) {
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("connect to postgres: %w", err)
@@ -57,7 +82,11 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	return &Store{pool: pool}, nil
+	s := &Store{pool: pool, relayIdleTimeout: DefaultRelayIdleTimeout}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s, nil
 }
 
 // Close releases the connection pool.
@@ -123,8 +152,10 @@ func (s *Store) InsertOrderWithEvent(ctx context.Context, o order.Order, e order
 // The batch is claimed with FOR UPDATE SKIP LOCKED, so a second relay pointed
 // at the same table takes the next rows instead of waiting or double-sending.
 // The row locks, and the transaction, stay open while publish talks to the
-// broker. That keeps the claim simple and is the main thing to revisit if
-// publishes get slow: see docs/adr/0002.
+// broker. That keeps the claim simple (docs/adr/0002). Two things bound how
+// long a slow broker can hold it (docs/adr/0003): the relay's pass deadline,
+// which arrives here as ctx, and the relay idle timeout set below, which ends
+// the session from the database side if publish never returns.
 func (s *Store) ProcessPending(ctx context.Context, limit int, publish outbox.PublishFunc) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -132,6 +163,15 @@ func (s *Store) ProcessPending(ctx context.Context, limit int, publish outbox.Pu
 	}
 	// After a commit this is a no-op.
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	if s.relayIdleTimeout > 0 {
+		// is_local = true: the setting ends with this transaction, so the
+		// writers that share the pool are not affected.
+		const q = `SELECT set_config('idle_in_transaction_session_timeout', $1, true)`
+		if _, err := tx.Exec(ctx, q, strconv.FormatInt(s.relayIdleTimeout.Milliseconds(), 10)); err != nil {
+			return 0, fmt.Errorf("set relay idle timeout: %w", err)
+		}
+	}
 
 	batch, err := claim(ctx, tx, limit)
 	if err != nil || len(batch) == 0 {

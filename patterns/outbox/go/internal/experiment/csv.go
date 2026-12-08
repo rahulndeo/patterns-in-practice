@@ -2,8 +2,11 @@ package experiment
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -17,6 +20,7 @@ var CSVHeader = []string{
 	"lost", "ghost", "duplicate", "p50_ms", "p99_ms", "consume_timed_out",
 	"relays", "hang_ms", "hangs", "max_claim_ms", "max_delay_ms",
 	"max_place_order_ms", "place_timeout_ms",
+	"pass_timeout_ms", "relay_idle_timeout_ms",
 }
 
 // Row is one run, as written to the results file.
@@ -49,6 +53,13 @@ func (r Row) Fields() []string {
 	placeTimeout := ""
 	if r.Config.PlaceTimeout > 0 {
 		placeTimeout = ms(r.Config.PlaceTimeout)
+	}
+	passTimeout, idleTimeout := "", ""
+	if r.Config.Mode.HasRelay() && r.Config.PassTimeout > 0 {
+		passTimeout = ms(r.Config.PassTimeout)
+	}
+	if r.Config.Mode.HasRelay() && r.Config.RelayIdleTimeout > 0 {
+		idleTimeout = ms(r.Config.RelayIdleTimeout)
 	}
 	maxDelay := ""
 	if d, ok := Percentile(r.Result.Delays, 100); ok {
@@ -89,7 +100,34 @@ func (r Row) Fields() []string {
 		maxDelay,
 		ms(r.Result.LongestPlaceOrder),
 		placeTimeout,
+		passTimeout,
+		idleTimeout,
 	}
+}
+
+// checkHeader returns an error if path exists, is not empty, and does not start
+// with CSVHeader.
+func checkHeader(path string) error {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open results file: %w", err)
+	}
+	defer f.Close()
+	got, err := csv.NewReader(f).Read()
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read results file header: %w", err)
+	}
+	if !slices.Equal(got, CSVHeader) {
+		return fmt.Errorf("results file %s has %d columns, this version writes %d: write to a new file (-results)",
+			path, len(got), len(CSVHeader))
+	}
+	return nil
 }
 
 func ms(d time.Duration) string {
@@ -98,7 +136,14 @@ func ms(d time.Duration) string {
 
 // AppendCSV appends r to the file at path, creating it with CSVHeader first if
 // it does not exist or is empty. The directory must already exist.
+//
+// A file whose header is not CSVHeader was written by an earlier version with
+// fewer columns. AppendCSV refuses it rather than add rows that do not line up
+// with that header; write to a new file instead.
 func AppendCSV(path string, r Row) (err error) {
+	if err := checkHeader(path); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("open results file: %w", err)

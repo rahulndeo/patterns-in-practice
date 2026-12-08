@@ -391,3 +391,43 @@ func TestRunWithTwoRelaysInMemory(t *testing.T) {
 		t.Errorf("result = %+v, want 500 delivered once each, with some hangs", res)
 	}
 }
+
+// ADR 0003: with a pass deadline, a hang no longer holds the claim for its full
+// length. The pass gives up at the deadline, the hung event is retried on the
+// next pass, and every event still arrives exactly once (the simulated hang
+// happens before the broker sees the event, so there is nothing to duplicate).
+func TestPassTimeoutCapsTheClaim(t *testing.T) {
+	var noFires atomic.Int64
+	ms := memory.NewStore()
+	store := newHookedStore(ms, &tracingInjector{}, time.Now, &noFires)
+	cfg := testConfig(OutboxHang, 3)
+	cfg.Hang = time.Hour
+	cfg.PassTimeout = 50 * time.Millisecond
+	if err := placeAll(context.Background(), cfg, store, nil); err != nil {
+		t.Fatalf("placeAll: %v", err)
+	}
+
+	b := &fakeBroker{}
+	var fired, acked atomic.Int64
+	pub := &relayPublisher{
+		inner: b, inj: &tracingInjector{point: DuringPublish, failOn: map[int]bool{2: true}},
+		fired: &fired, acked: &acked, hang: cfg.Hang, sleep: sleepCtx,
+	}
+	done := make(chan struct{})
+	close(done)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := runRelay(ctx, store, pub, cfg, done, discard()); err != nil {
+		t.Fatalf("runRelay: %v", err)
+	}
+
+	if got := store.longestClaim(); got >= time.Second {
+		t.Errorf("longestClaim() = %v, want about the 50ms pass deadline, not the hour-long hang", got)
+	}
+	if fired.Load() != 1 {
+		t.Errorf("%d hangs fired, want 1", fired.Load())
+	}
+	if len(b.deliveries) != 3 || acked.Load() != 3 {
+		t.Errorf("%d delivered, %d acked; want all 3 once each", len(b.deliveries), acked.Load())
+	}
+}

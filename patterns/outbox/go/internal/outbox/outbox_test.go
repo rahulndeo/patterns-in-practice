@@ -378,3 +378,75 @@ func TestRunKeepsPollingUntilCancelled(t *testing.T) {
 		t.Errorf("broker holds %d events, want 3", got)
 	}
 }
+
+// stallingPublisher acknowledges every event except its stallOn-th call, which
+// blocks until ctx ends, the way a publish to a broker that stopped
+// acknowledging does. The stalled event never reaches the broker.
+type stallingPublisher struct {
+	inner   *memory.Publisher
+	stallOn int
+	calls   int
+}
+
+func (p *stallingPublisher) Publish(ctx context.Context, e order.OrderPlaced) error {
+	p.calls++
+	if p.calls == p.stallOn {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return p.inner.Publish(ctx, e)
+}
+
+// ADR 0003: a pass deadline bounds how long a stalled publish holds the claim.
+// What the broker acknowledged before the stall is recorded, the stalled event
+// gets a failed attempt, and the next pass sends it. Nothing is lost.
+func TestPassTimeoutBoundsAStalledPublish(t *testing.T) {
+	ctx := context.Background()
+	store, broker := memory.NewStore(), memory.NewPublisher()
+	placeOrders(t, newService(store), 3)
+	pub := &stallingPublisher{inner: broker, stallOn: 2}
+	relay := outbox.NewRelay(store, pub, outbox.WithPassTimeout(50*time.Millisecond))
+
+	start := time.Now()
+	n, err := relay.RunOnce(ctx)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("RunOnce() took %v, want about the 50ms pass deadline", took)
+	}
+	if n != 1 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunOnce() = %d, %v; want 1, context.DeadlineExceeded", n, err)
+	}
+	rows := store.Outbox()
+	if !rows[0].Published || rows[1].Published || rows[2].Published {
+		t.Fatalf("published = %v, %v, %v; want only the first", rows[0].Published, rows[1].Published, rows[2].Published)
+	}
+	if rows[1].Attempts != 1 || rows[1].LastError == "" {
+		t.Errorf("stalled row attempts = %d, last error %q; want 1 and the deadline error", rows[1].Attempts, rows[1].LastError)
+	}
+
+	// The broker recovers; the next pass sends the rest, in order, once each.
+	if _, err := relay.Drain(ctx); err != nil {
+		t.Fatalf("Drain() after the stall returned error: %v", err)
+	}
+	if got, want := eventIDs(broker.Events()), []string{"id-2", "id-4", "id-6"}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("published event ids = %v, want %v", got, want)
+	}
+}
+
+// Without a pass deadline a stalled publish holds the pass until the caller's
+// own context ends: the behaviour increment 3 measured.
+func TestZeroPassTimeoutLeavesThePassUnbounded(t *testing.T) {
+	store, broker := memory.NewStore(), memory.NewPublisher()
+	placeOrders(t, newService(store), 1)
+	relay := outbox.NewRelay(store, &stallingPublisher{inner: broker, stallOn: 1}, outbox.WithPassTimeout(0))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := relay.RunOnce(ctx)
+	if took := time.Since(start); took < 200*time.Millisecond {
+		t.Errorf("RunOnce() returned after %v, want it to wait for the caller's 200ms deadline", took)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("RunOnce() error = %v, want the caller's context.DeadlineExceeded", err)
+	}
+}

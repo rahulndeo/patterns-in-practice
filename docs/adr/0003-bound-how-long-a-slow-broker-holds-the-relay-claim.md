@@ -2,6 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-07
+- Implemented in increment 4: unit- and integration-tested; the `make experiment-timeouts` measurements are pending
 
 ## Context
 
