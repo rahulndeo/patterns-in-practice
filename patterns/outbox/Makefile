@@ -1,4 +1,4 @@
-.PHONY: test test-integration lint vuln build up down schema demo demo-real demo-outbox demo-outbox-real experiment experiment-all
+.PHONY: test test-integration lint vuln build up down schema demo demo-real demo-outbox demo-outbox-real experiment experiment-all experiment-timeouts
 
 # Matches the credentials in docker-compose.yml. Local throwaway values.
 PG_DSN ?= postgres://orders:orders@localhost:5432/orders?sslmode=disable
@@ -17,6 +17,15 @@ HANG ?= 5s
 # Deadline on each PlaceOrder call, e.g. 5s. Empty (the default) sets none, and
 # -place-timeout is then not passed at all.
 PLACE_TIMEOUT ?=
+# Relay deadline on each pass, and the claim transaction's
+# idle_in_transaction_session_timeout (ADR 0003), e.g. 5s and 60s. Empty (the
+# default) sets neither, which is how increment 3 ran.
+PASS_TIMEOUT ?=
+RELAY_IDLE_TIMEOUT ?=
+# Where each run appends its row. results/results.csv holds the increment 3
+# rows and is frozen: its header predates the timeout columns, so the
+# experiment refuses to append to it. Scratch runs go here, untracked.
+RESULTS ?= results/scratch.csv
 # experiment-all repeats every configuration once per seed.
 SEEDS ?= 1 2 3
 
@@ -81,12 +90,13 @@ demo-outbox-real:
 	go -C go run ./cmd/outbox-relay -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)'
 
 # One failure-injection run against the compose services, appending a row to
-# results/results.csv. Needs `make up schema` first. See EXPERIMENTS.md.
+# $(RESULTS). Needs `make up schema` first. See EXPERIMENTS.md.
 experiment:
 	go -C go run ./cmd/experiment -dsn='$(PG_DSN)' -brokers='$(KAFKA_BROKERS)' \
 		-mode=$(MODE) -orders=$(ORDERS) -fail-rate=$(FAIL_RATE) -batch=$(BATCH) -seed=$(SEED) \
 		-relays=$(RELAYS) -hang=$(HANG) $(if $(PLACE_TIMEOUT),-place-timeout=$(PLACE_TIMEOUT)) \
-		-results='$(CURDIR)/results/results.csv' -schema-dir='$(CURDIR)/db/schema'
+		$(if $(PASS_TIMEOUT),-pass-timeout=$(PASS_TIMEOUT)) $(if $(RELAY_IDLE_TIMEOUT),-relay-idle-timeout=$(RELAY_IDLE_TIMEOUT)) \
+		-results='$(CURDIR)/$(RESULTS)' -schema-dir='$(CURDIR)/db/schema'
 
 # Every configuration once per seed in SEEDS:
 #   - save-then-send, send-then-save and outbox at three fail rates (outbox at
@@ -114,4 +124,26 @@ experiment-all:
 		$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s RELAYS=2 SEED=$$seed || exit 1; \
 		$(MAKE) --no-print-directory experiment MODE=naive-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s PLACE_TIMEOUT=5s SEED=$$seed || exit 1; \
 		$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s PLACE_TIMEOUT=5s SEED=$$seed || exit 1; \
+	done
+
+# Increment 4: the increment 3 runs that ADR 0003 should change, repeated with
+# its two bounds set (PASS_TIMEOUT=5s, RELAY_IDLE_TIMEOUT=60s), once per seed,
+# into results/increment-4.csv (tracked):
+#   - outbox-hang at HANG 10s with one and two relays: the claims should now
+#     stop at about 5s;
+#   - outbox-hang at HANG 1s, one relay: a hang shorter than the deadline, so
+#     nothing should change;
+#   - outbox at FAIL_RATE 0.01, BATCH 100: the crash case, so the healthy path
+#     shows no regression.
+# Compare against the matching rows of results/results.csv.
+experiment-timeouts:
+	@for seed in $(SEEDS); do \
+		for relays in 1 2; do \
+			$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=10s RELAYS=$$relays \
+				PASS_TIMEOUT=5s RELAY_IDLE_TIMEOUT=60s RESULTS=results/increment-4.csv SEED=$$seed || exit 1; \
+		done; \
+		$(MAKE) --no-print-directory experiment MODE=outbox-hang ORDERS=1000 FAIL_RATE=0.01 BATCH=100 HANG=1s RELAYS=1 \
+			PASS_TIMEOUT=5s RELAY_IDLE_TIMEOUT=60s RESULTS=results/increment-4.csv SEED=$$seed || exit 1; \
+		$(MAKE) --no-print-directory experiment MODE=outbox FAIL_RATE=0.01 BATCH=100 \
+			PASS_TIMEOUT=5s RELAY_IDLE_TIMEOUT=60s RESULTS=results/increment-4.csv SEED=$$seed || exit 1; \
 	done
