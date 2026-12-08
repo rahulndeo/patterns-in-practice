@@ -21,7 +21,7 @@ pattern's increments are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
 | Pattern | Languages | Status |
 | --- | --- | --- |
-| [Transactional outbox](patterns/outbox/) | Go | Increment 4 of 4 (bounding the relay claim) built; its measurements pending. Results so far in [EXPERIMENTS.md](patterns/outbox/EXPERIMENTS.md) |
+| [Transactional outbox](patterns/outbox/) | Go | Complete (4 increments); results in [EXPERIMENTS.md](patterns/outbox/EXPERIMENTS.md) |
 
 ## Quickstart
 

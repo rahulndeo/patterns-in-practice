@@ -122,7 +122,7 @@ Each step is built separately, so you can see the problem before the fix.
 | 1 | Save, then send | A message can be lost | Done |
 | 2 | The outbox | The message is no longer lost | Done |
 | 3 | Forced failures against both | How often each loses messages, and what the fix costs | Done; results in [EXPERIMENTS.md](EXPERIMENTS.md) |
-| 4 | Bounds on the relay's claim | A slow broker no longer holds the claim for as long as it is slow | Built and unit-tested; measurements pending |
+| 4 | Bounds on the relay's claim | A slow broker no longer holds the claim for as long as it is slow | Done; results in [EXPERIMENTS.md](EXPERIMENTS.md#increment-4-bounding-the-claim) |
 
 Design decisions are in [docs/adr/](../../docs/adr).
 

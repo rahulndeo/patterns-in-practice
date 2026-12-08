@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Date: 2026-12-07
-- Implemented in increment 4: unit- and integration-tested; the `make experiment-timeouts` measurements are pending
+- Implemented in increment 4 and measured: the longest claim under 10s hangs fell from 20 to 40 s to 5.01 s, with nothing lost or duplicated ([EXPERIMENTS.md](../../patterns/outbox/EXPERIMENTS.md#increment-4-bounding-the-claim))
 
 ## Context
 

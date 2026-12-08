@@ -507,11 +507,52 @@ Postgres ones):
 
 ### Results
 
-<!-- Not run yet. Fill from results/increment-4.csv after
-`make experiment-timeouts`, against the matching increment 3 rows above:
-outbox-hang at 10s (one and two relays: max_claim_ms, max_delay_ms,
-duplicate, lost), outbox-hang at 1s (should be unchanged), and outbox at
-1% / batch 100 (no regression in lost, duplicate, p99). -->
+12 runs (seeds 1 to 3) from commit `02a8c4e`, in `results/increment-4.csv`,
+with `PASS_TIMEOUT=5s` and `RELAY_IDLE_TIMEOUT=60s`. "Before" is the matching
+increment 3 rows in `results/results.csv`. Medians, with the seed range in
+brackets.
+
+**Broker hang, 1,000 orders, 1% of publishes, batch 100:**
+
+| Hang | Relays | Longest claim, before | Longest claim, after | Max delay, before | Max delay, after | Lost / ghost / duplicate, after |
+|---|---|---|---|---|---|---|
+| 10s | 1 | 20.1 s [20.1–30.1] | 5.01 s [5.01–5.01] | 110 s [70–140] | 60 s [38–77] | 0 / 0 / 0 |
+| 10s | 2 | 40.1 s [20.1–40.1] | 5.01 s [5.01–5.01] | 60 s [40–70] | 32 s [21–38] | 0 / 0 / 0 |
+| 1s (control) | 1 | 2.06 s [2.06–3.09] | 2.08 s [2.07–3.09] | 11.1 s [7.0–14.1] | 11.0 s [6.9–14.0] | 0 / 0 / 0 |
+
+**Crash control, 10,000 orders, 1%, batch 100:** 0 lost, 0 ghost, 6,077
+duplicates [5,724–8,732], p99 delay 530 ms [525–555], longest claim 43 to 70 ms.
+That is within the increment 3 range for the same setting (6,150 [5,894–8,699],
+p99 517 ms [514–589]): the deadline never fires on a healthy pass.
+
+**What this shows:**
+
+1. **The deadline caps the claim.** With 10s hangs the longest claim fell from
+   20 to 40 s to 5.01 s in every run, one and two relays alike. Hangs shorter
+   than the deadline are untouched: the 1s control matches increment 3.
+2. **Nothing was lost or duplicated,** and the caller still never waited on
+   the broker (longest `PlaceOrder` 16 to 27 ms).
+3. **The deadline does not remove the backlog delay; it shortens each stall.**
+   The largest delivery delay tracks the number of hangs almost exactly:
+
+   | | Max delay ÷ hangs, per seed |
+   |---|---|
+   | Increment 3, one relay | 10.0 s, 10.0 s, 10.0 s (the hang) |
+   | Increment 4, one relay | 5.5 s, 5.5 s, 5.5 s (the 5s deadline plus the 0.5s poll interval) |
+   | Increment 4, two relays | 2.9 s, 2.7 s, 3.0 s |
+
+   The relay stops at the first event it can't send, to keep order, so every
+   hang stalls every row behind it for one deadline plus one poll interval.
+   With a slow broker the worst delay is therefore about hangs × (pass
+   deadline + poll interval). A shorter deadline or a second relay shrinks
+   each stall; only skipping the stuck event (and giving up strict order)
+   would stop the stalls adding up.
+
+Limits as above, plus one: these hangs happen before the broker client sees
+the event, so a deadline that cuts one short never causes a duplicate here. A
+real publish cut short after the broker received it would. The Postgres
+backstop (60s) never fired in these runs, as every claim ended at the 5s
+deadline; its behaviour rests on `TestRelayIdleTimeoutReleasesAStuckClaim`.
 
 One limit carries over: the simulated hang happens before the broker client
 sees the event, so a pass deadline that cuts it short never produces a
