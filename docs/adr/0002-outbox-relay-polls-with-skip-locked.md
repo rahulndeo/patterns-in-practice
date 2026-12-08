@@ -94,7 +94,7 @@ Easier:
   path is covered by in-memory and Postgres tests.
 - Scaling out is adding relays: `SKIP LOCKED` already gives disjoint claims.
 
-Harder, as measured in increment 3 ([EXPERIMENTS.md](../../patterns/outbox/EXPERIMENTS.md)):
+Harder, as measured in increments 3 and 4 ([EXPERIMENTS.md](../../patterns/outbox/EXPERIMENTS.md)):
 
 - **Delay has a floor set by the poll interval.** With the 500 ms default, the
   median delivery delay was about 285 to 320 ms at fail rates of 0.1% and 1%.
@@ -106,6 +106,15 @@ Harder, as measured in increment 3 ([EXPERIMENTS.md](../../patterns/outbox/EXPER
   throughput setting.
 - **A slow broker holds the claim open** for as long as it stays slow. That is
   ADR 0003's subject.
+- **Stopping at the first refusal makes stalls add up.** Each event the relay
+  can't send holds back every row behind it, so a slow broker's cost is
+  serial. Increment 4 measured it: the largest delivery delay was the number
+  of hangs times the stall per hang, 10.0 s per hang with the claim
+  unbounded, 5.5 s with ADR 0003's 5 s pass deadline plus the 0.5 s poll
+  interval, and about 3 s with two relays. Bounding the claim shortens each
+  stall; only skipping the stuck event, per aggregate, would stop them adding
+  up, at the cost of strict order across aggregates. Revisit this decision if
+  the worst-case delay under a slow broker matters more than that order.
 - **The table grows without bound** and a poison row blocks the relay, until
   pruning and a dead-letter path exist.
 

@@ -182,7 +182,9 @@ func (p *relayPublisher) Publish(ctx context.Context, e order.OrderPlaced) error
 		// The hang ends early only if ctx does: the relay's pass deadline
 		// (Config.PassTimeout), when set, or the run ending.
 		if err := p.sleep(ctx, p.hang); err != nil {
-			return fmt.Errorf("publish event %s: broker hang interrupted: %w", e.EventID, err)
+			// No event id here: the relay already names the event and its
+			// seq when it wraps this error.
+			return fmt.Errorf("broker hang interrupted: %w", err)
 		}
 	}
 	if err := p.inner.Publish(ctx, e); err != nil {
