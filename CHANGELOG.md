@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- ADR 0002: Consequences now cover the increment 4 finding that stalls add up
+  across hangs, because the relay stops at the first refusal.
+- Experiment: a relay hang error no longer repeats the event id the relay
+  already adds.
+
+## [0.1.3] - 2026-12-08
+
 ### Added
 
 - Transactional outbox, increment 4: bounds on how long a slow broker can hold
@@ -16,6 +25,8 @@ All notable changes to this project are documented here. The format follows [Kee
   - Experiment flags `-pass-timeout` and `-relay-idle-timeout`, CSV columns
     `pass_timeout_ms` and `relay_idle_timeout_ms`, and `make
     experiment-timeouts`, which writes `results/increment-4.csv`.
+  - `results/increment-4.csv`: 12 runs over seeds 1 to 3, summarised in
+    EXPERIMENTS.md.
 - EXPERIMENTS.md: "What the results show" for increment 3.
 - ADRs 0002 and 0003: Decision and Consequences drafted, still proposed.
 
@@ -111,6 +122,7 @@ All notable changes to this project are documented here. The format follows [Kee
   `.../patterns-in-practice/patterns/outbox/go`, on the `go 1.26` directive
   franz-go v1.22 requires.
 
-[Unreleased]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rahulndeo/patterns-in-practice/compare/v0.1.0...v0.1.2
 [0.1.0]: https://github.com/rahulndeo/patterns-in-practice/releases/tag/v0.1.0
