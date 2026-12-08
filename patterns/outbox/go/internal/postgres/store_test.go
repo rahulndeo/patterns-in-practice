@@ -90,8 +90,11 @@ func TestStoreInsertOrder(t *testing.T) {
 		got.Quantity != o.Quantity || got.Status != o.Status {
 		t.Errorf("read back %+v, want %+v", got, o)
 	}
-	if !got.PlacedAt.Equal(o.PlacedAt) {
-		t.Errorf("read back PlacedAt = %v, want %v", got.PlacedAt, o.PlacedAt)
+	// timestamptz keeps microseconds, and pgx drops anything finer when it
+	// encodes a time.Time. Linux clocks have nanoseconds (macOS ones don't),
+	// so compare at the precision the column can hold.
+	if want := o.PlacedAt.Truncate(time.Microsecond); !got.PlacedAt.Equal(want) {
+		t.Errorf("read back PlacedAt = %v, want %v", got.PlacedAt, want)
 	}
 }
 

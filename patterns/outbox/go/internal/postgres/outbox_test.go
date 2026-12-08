@@ -285,3 +285,75 @@ func TestProcessPendingOnAnEmptyOutbox(t *testing.T) {
 		t.Errorf("ProcessPending() = %d, %v; want 0, nil", n, err)
 	}
 }
+
+// ADR 0003's database backstop. A publish stuck where the relay's own deadline
+// can't reach it (inside the broker client) no longer holds the claim: Postgres
+// ends the idle claim transaction, its row lock goes, and another relay takes
+// the row. The stuck relay's publish still went out, so the event is delivered
+// twice: the duplicate the ADR accepts.
+func TestRelayIdleTimeoutReleasesAStuckClaim(t *testing.T) {
+	s, ctx := isolatedStore(t)
+	s.relayIdleTimeout = 300 * time.Millisecond
+	o, e := orderAndEvent(t)
+	if err := s.InsertOrderWithEvent(ctx, o, e); err != nil {
+		t.Fatalf("InsertOrderWithEvent() returned error: %v", err)
+	}
+
+	claimed := make(chan struct{})
+	stuck := make(chan error, 1)
+	go func() {
+		_, err := s.ProcessPending(ctx, 10, func(_ context.Context, batch []outbox.Pending) (int, error) {
+			close(claimed)
+			time.Sleep(2 * time.Second) // ignores ctx, like a record stuck in the client
+			return len(batch), nil
+		})
+		stuck <- err
+	}()
+	<-claimed
+	time.Sleep(time.Second) // well past the 300ms idle timeout
+
+	var second []outbox.Pending
+	n, err := s.ProcessPending(ctx, 10, func(_ context.Context, batch []outbox.Pending) (int, error) {
+		second = batch
+		return len(batch), nil
+	})
+	if err != nil || n != 1 {
+		t.Fatalf("second relay: ProcessPending() = %d, %v; want 1, nil: Postgres should have ended the stuck claim", n, err)
+	}
+	if second[0].Event.EventID != e.EventID {
+		t.Errorf("second relay claimed event %s, want %s", second[0].Event.EventID, e.EventID)
+	}
+	if err := <-stuck; err == nil {
+		t.Error("stuck relay: ProcessPending() returned nil, want an error: its session was ended under it")
+	}
+	if p := countPending(t, ctx, s); p != 0 {
+		t.Errorf("CountPending() = %d, want 0", p)
+	}
+}
+
+// The relay idle timeout is set per claim transaction, so the connections the
+// writers share with the relay keep the server's setting.
+func TestRelayIdleTimeoutIsLocalToTheClaim(t *testing.T) {
+	s, ctx := isolatedStore(t)
+	s.relayIdleTimeout = 30 * time.Second
+	o, e := orderAndEvent(t)
+	if err := s.InsertOrderWithEvent(ctx, o, e); err != nil {
+		t.Fatalf("InsertOrderWithEvent() returned error: %v", err)
+	}
+
+	if _, err := s.ProcessPending(ctx, 10, func(_ context.Context, batch []outbox.Pending) (int, error) {
+		return len(batch), nil
+	}); err != nil {
+		t.Fatalf("ProcessPending() returned error: %v", err)
+	}
+
+	for range 4 { // every pooled connection the claim may have used
+		var outside string
+		if err := s.pool.QueryRow(ctx, `SHOW idle_in_transaction_session_timeout`).Scan(&outside); err != nil {
+			t.Fatalf("show outside: %v", err)
+		}
+		if outside != "0" {
+			t.Errorf("outside a claim the setting is %q, want the server default 0", outside)
+		}
+	}
+}

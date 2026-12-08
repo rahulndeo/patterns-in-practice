@@ -21,7 +21,7 @@ pattern's increments are recorded as ADRs in [`docs/adr/`](docs/adr/).
 
 | Pattern | Languages | Status |
 | --- | --- | --- |
-| [Transactional outbox](patterns/outbox/) | Go | Complete (3 increments); results in [EXPERIMENTS.md](patterns/outbox/EXPERIMENTS.md) |
+| [Transactional outbox](patterns/outbox/) | Go | Complete (4 increments); results in [EXPERIMENTS.md](patterns/outbox/EXPERIMENTS.md) |
 
 ## Quickstart
 

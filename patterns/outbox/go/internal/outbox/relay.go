@@ -13,6 +13,10 @@ import (
 const (
 	DefaultBatchSize    = 100
 	DefaultPollInterval = 500 * time.Millisecond
+	// DefaultPassTimeout bounds one pass: claim, publish and record. A healthy
+	// batch of DefaultBatchSize takes milliseconds, so it only fires on a
+	// broker that is slow to acknowledge. See docs/adr/0003.
+	DefaultPassTimeout = 5 * time.Second
 )
 
 // Pending is one committed event the broker has not yet acknowledged.
@@ -50,11 +54,12 @@ type Publisher interface {
 
 // Relay moves events from the outbox table to the broker.
 type Relay struct {
-	store     RelayStore
-	pub       Publisher
-	batchSize int
-	interval  time.Duration
-	log       *slog.Logger
+	store       RelayStore
+	pub         Publisher
+	batchSize   int
+	interval    time.Duration
+	passTimeout time.Duration
+	log         *slog.Logger
 }
 
 // RelayOption overrides a Relay default.
@@ -81,6 +86,21 @@ func WithPollInterval(d time.Duration) RelayOption {
 	}
 }
 
+// WithPassTimeout sets the deadline on each pass. When it fires mid-batch, the
+// store records the events the broker already acknowledged and a failed
+// attempt on the one in flight, and that event is offered again on the next
+// pass. If the broker had in fact received it, it is delivered twice, which
+// consumers already handle by event_id.
+//
+// Zero or a negative value removes the deadline, so a pass lasts as long as
+// the broker takes. That is how the relay behaved before ADR 0003, and how
+// the increment 3 experiments ran.
+func WithPassTimeout(d time.Duration) RelayOption {
+	return func(r *Relay) {
+		r.passTimeout = max(d, 0)
+	}
+}
+
 // WithLogger sets where Run reports failed passes.
 func WithLogger(l *slog.Logger) RelayOption {
 	return func(r *Relay) {
@@ -93,11 +113,12 @@ func WithLogger(l *slog.Logger) RelayOption {
 // NewRelay returns a Relay draining store into pub.
 func NewRelay(store RelayStore, pub Publisher, opts ...RelayOption) *Relay {
 	r := &Relay{
-		store:     store,
-		pub:       pub,
-		batchSize: DefaultBatchSize,
-		interval:  DefaultPollInterval,
-		log:       slog.Default(),
+		store:       store,
+		pub:         pub,
+		batchSize:   DefaultBatchSize,
+		interval:    DefaultPollInterval,
+		passTimeout: DefaultPassTimeout,
+		log:         slog.Default(),
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -109,7 +130,16 @@ func NewRelay(store RelayStore, pub Publisher, opts ...RelayOption) *Relay {
 // at the first event the broker refuses. Stopping rather than skipping keeps the
 // events for one order in the order they were written; the refused event and
 // everything after it wait for the next pass.
+//
+// The pass runs under the relay's pass deadline (WithPassTimeout), so a broker
+// that stops acknowledging cannot hold the claim, and every row behind it, for
+// longer than that.
 func (r *Relay) RunOnce(ctx context.Context) (int, error) {
+	if r.passTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.passTimeout)
+		defer cancel()
+	}
 	return r.store.ProcessPending(ctx, r.batchSize, r.publishInOrder)
 }
 

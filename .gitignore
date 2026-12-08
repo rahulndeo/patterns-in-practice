@@ -9,8 +9,9 @@ coverage.out
 .claude/
 CLAUDE.md
 
-# Experiment output: results.csv is tracked, so the rows behind EXPERIMENTS.md
-# are reviewable. Anything else written to results/ stays local.
+# Experiment output: results.csv (increment 3) and increment-4.csv are tracked,
+# so the rows behind EXPERIMENTS.md are reviewable. Anything else stays local.
 patterns/*/results/*
 !patterns/*/results/.gitkeep
 !patterns/*/results/results.csv
+!patterns/*/results/increment-4.csv

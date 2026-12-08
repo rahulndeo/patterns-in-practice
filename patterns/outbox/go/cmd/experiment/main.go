@@ -49,6 +49,8 @@ func run() error {
 	relays := flag.Int("relays", 1, "relays draining the outbox side by side (outbox modes)")
 	hang := flag.Duration("hang", 5*time.Second, "how long an injected broker hang lasts (naive-hang, outbox-hang)")
 	placeTimeout := flag.Duration("place-timeout", 0, "deadline on each PlaceOrder call, as a request handler might set; 0 sets none, like the services themselves")
+	passTimeout := flag.Duration("pass-timeout", 0, "relay deadline on each pass (outbox modes); 0 sets none, as in increment 3. The relay's own default is outbox.DefaultPassTimeout")
+	relayIdleTimeout := flag.Duration("relay-idle-timeout", 0, "idle_in_transaction_session_timeout on the relay's claim (outbox modes); 0 sets none, as in increment 3. The store's own default is postgres.DefaultRelayIdleTimeout")
 	seed := flag.Int64("seed", 1, "seed for the failure injector's RNG")
 	results := flag.String("results", "results/results.csv", "CSV file to append this run's row to; its directory must exist")
 	schemaDir := flag.String("schema-dir", "db/schema", "directory of schema files to load into the run's own Postgres schema")
@@ -75,6 +77,7 @@ func run() error {
 	cfg := experiment.Config{
 		Mode: mode, Orders: *orders, BatchSize: *batch, PollInterval: *poll, ConsumeTimeout: *consumeTimeout,
 		Relays: *relays, Hang: *hang, PlaceTimeout: *placeTimeout,
+		PassTimeout: *passTimeout, RelayIdleTimeout: *relayIdleTimeout,
 	}
 	if *relays < 1 {
 		return fmt.Errorf("-relays must be at least 1, got %d", *relays)
@@ -100,6 +103,12 @@ func run() error {
 	if *placeTimeout > 0 {
 		fmt.Printf(", place timeout %s", *placeTimeout)
 	}
+	if mode.HasRelay() && *passTimeout > 0 {
+		fmt.Printf(", pass timeout %s", *passTimeout)
+	}
+	if mode.HasRelay() && *relayIdleTimeout > 0 {
+		fmt.Printf(", relay idle timeout %s", *relayIdleTimeout)
+	}
 	fmt.Println()
 
 	db, err := openRunSchema(ctx, *dsn, "exp_"+runID, *schemaDir)
@@ -108,7 +117,7 @@ func run() error {
 	}
 	defer db.close(*keep)
 
-	store, err := postgres.Open(ctx, db.dsn)
+	store, err := postgres.Open(ctx, db.dsn, postgres.WithRelayIdleTimeout(*relayIdleTimeout))
 	if err != nil {
 		return fmt.Errorf("open store in schema %s: %w", db.schema, err)
 	}

@@ -179,8 +179,8 @@ type relayPublisher struct {
 func (p *relayPublisher) Publish(ctx context.Context, e order.OrderPlaced) error {
 	if p.inj.Fail(DuringPublish) {
 		p.fired.Add(1)
-		// The hang ends early only if ctx does, which is also all that would
-		// end a real one: the relay sets no per-publish deadline of its own.
+		// The hang ends early only if ctx does: the relay's pass deadline
+		// (Config.PassTimeout), when set, or the run ending.
 		if err := p.sleep(ctx, p.hang); err != nil {
 			return fmt.Errorf("publish event %s: broker hang interrupted: %w", e.EventID, err)
 		}
